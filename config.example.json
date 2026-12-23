@@ -1,0 +1,6 @@
+{
+  "base_url": "http://127.0.0.1:3000",
+  "token": "YOUR_ONEBOT_TOKEN",
+  "out": "F:\\Projects\\qq_crawl_and_poster\\out",
+  "send_to": null
+}

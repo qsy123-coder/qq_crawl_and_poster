@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>引流配置 · QQ频道发布台</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <div class="brand-text">
+      <h1>QQ频道发布台</h1>
+      <span>引流模板与目标</span>
+    </div>
+  </div>
+  <nav class="topnav" aria-label="主导航">
+    <a class="nav-item" href="/">发布台</a>
+    <a class="nav-item" href="/expand">频道扩展</a>
+    <a class="nav-item" href="/merged">合并记录</a>
+    <a class="nav-item active" href="/traffic">引流配置</a>
+  </nav>
+  <div class="topbar-status">
+    <span class="status-pill">合并记录末尾引流</span>
+  </div>
+</header>
+
+<main class="layout">
+  <aside class="sidebar">
+    <div class="sidebar-head">
+      <div class="sidebar-title">
+        <h2>引流配置</h2>
+        <div class="content-actions">
+          <button class="btn ghost small" id="btnReload">重新读取</button>
+        </div>
+      </div>
+      <nav class="segmented" id="tTabs" aria-label="引流配置分区">
+        <button class="seg active" data-tab="global">全局默认</button>
+        <button class="seg" data-tab="override">按目标覆盖</button>
+        <button class="seg" data-tab="targets">投递目标</button>
+      </nav>
+      <div class="hint" id="sideHint">全局默认模板与引流预设</div>
+    </div>
+    <div id="sideList" class="list"></div>
+  </aside>
+
+  <div class="resizer" id="resizer" title="拖动调整宽度，双击复位"></div>
+
+  <section class="detail">
+    <div class="detail-inner">
+      <div class="detail-scroll" id="tDetail">
+
+        <!-- 全局默认 -->
+        <div class="post t-view" data-view="global">
+          <div class="post-head">
+            <div class="post-badges">
+              <span class="blob-badge st-published">全局默认</span>
+              <span class="badge">下一条投递立即生效</span>
+            </div>
+            <h2 class="post-title">全局默认模板</h2>
+            <div class="post-meta"><span>没有按目标覆盖时，投递统一使用这里的引流</span></div>
+          </div>
+          <div class="card-block">
+            <div class="card-head"><h3>模板内容</h3><span class="card-hint">开头 / 末尾文案、链接、频道邀请卡</span></div>
+            <div class="fields">
+              <label class="field full">
+                <span>开头文案（可选）</span>
+                <input class="input" id="gHeader" placeholder="记录最前面的一句话">
+              </label>
+              <label class="field full">
+                <span>末尾文案</span>
+                <input class="input" id="gFooter">
+              </label>
+              <label class="field full">
+                <span>链接（每行一个）</span>
+                <textarea class="ta sm" id="gLinks" rows="3"></textarea>
+              </label>
+              <label class="field"><span>频道名 / 卡片标题</span><input class="input" id="cTitle"></label>
+              <label class="field"><span>标签</span><input class="input" id="cTag" value="QQ频道"></label>
+              <label class="field"><span>跳转链接</span><input class="input" id="cJump"></label>
+              <label class="field"><span>hostUin</span><input class="input" id="cHostUin"></label>
+              <label class="field"><span>图标 URL</span><input class="input" id="cIcon"></label>
+              <label class="field"><span>按钮文案</span><input class="input" id="cBtn" value="点击加入"></label>
+              <label class="field"><span>expire</span><input class="input" id="cExpire" value="0"></label>
+              <div class="field">
+                <span>发送频道卡</span>
+                <label class="check-row"><input type="checkbox" id="gSendCard" checked> 记录后紧跟一张频道卡</label>
+              </div>
+            </div>
+            <div class="form-actions">
+              <button class="btn primary" id="gSave">保存全局模板</button>
+              <span class="hint" id="gHint"></span>
+            </div>
+            <div class="preview-box" id="gPreview"></div>
+          </div>
+          <div class="card-block">
+            <div class="card-head"><h3>引流预设</h3><span class="card-hint">保存当前全局配置为模板，可一键应用到全局或单个目标</span></div>
+            <div class="form-row">
+              <select class="input w-260" id="pSel"></select>
+              <button class="btn" id="pLoadGlobal">载入到全局表单</button>
+              <button class="btn primary" id="pApplyGlobal">应用到全局默认</button>
+              <button class="btn danger" id="pDelete">删除预设</button>
+              <span class="hint" id="pHint"></span>
+            </div>
+            <div class="form-row">
+              <input class="input w-260" id="pName" placeholder="预设名称，如 默认引流 / 频道A">
+              <button class="btn primary" id="pSave">保存当前全局配置为预设</button>
+              <span class="hint">保存开头/末尾文案、链接、频道卡和是否发卡；同名会覆盖已有预设</span>
+            </div>
+            <div class="row-list" id="pList"></div>
+          </div>
+        </div>
+
+        <!-- 按目标覆盖 -->
+        <div class="post t-view hidden" data-view="override">
+          <div class="post-head">
+            <div class="post-badges">
+              <span class="blob-badge st-scheduled">按目标覆盖</span>
+              <span class="badge">留空字段回落全局默认</span>
+            </div>
+            <h2 class="post-title">按目标覆盖</h2>
+            <div class="post-meta"><span>为单个群或「我」设置专属引流</span></div>
+          </div>
+          <div class="card-block">
+            <div class="card-head"><h3>目标与预设</h3><span class="card-hint">先选目标，再读取 / 套用预设</span></div>
+            <div class="form-row">
+              <select class="input" id="oTarget"></select>
+              <span id="oTargetInfo" class="g-info-chip hidden"></span>
+              <input class="input w-220" id="oTargetId" placeholder="目标群号；选“我”不用填">
+              <button class="btn" id="oLoad">读取</button>
+            </div>
+            <div class="form-row">
+              <select class="input w-260" id="oPreset"></select>
+              <button class="btn" id="oPresetApply">应用预设为当前目标覆盖</button>
+              <span class="hint" id="oPresetHint"></span>
+            </div>
+          </div>
+          <div class="card-block">
+            <div class="card-head"><h3>覆盖内容</h3><span class="card-hint">覆盖开头 / 末尾文案、链接、卡片标题与跳转</span></div>
+            <div class="fields">
+              <label class="field full">
+                <span>覆盖开头文案（留空回落全局）</span>
+                <input class="input" id="oHeader">
+              </label>
+              <label class="field full">
+                <span>覆盖末尾文案</span>
+                <input class="input" id="oFooter">
+              </label>
+              <label class="field full">
+                <span>覆盖链接（每行一个）</span>
+                <textarea class="ta sm" id="oLinks" rows="3"></textarea>
+              </label>
+              <label class="field"><span>覆盖卡片标题</span><input class="input" id="oTitle"></label>
+              <label class="field"><span>覆盖跳转链接</span><input class="input" id="oJump"></label>
+            </div>
+            <div class="form-actions">
+              <button class="btn primary" id="oSave">保存覆盖</button>
+              <button class="btn" id="oClear">清空输入</button>
+              <span class="hint" id="oHint"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 投递目标 -->
+        <div class="post t-view hidden" data-view="targets">
+          <div class="post-head">
+            <div class="post-badges">
+              <span class="blob-badge st-pending">投递目标</span>
+            </div>
+            <h2 class="post-title">投递目标</h2>
+            <div class="post-meta"><span>合并记录可投递到的群或「我」</span></div>
+          </div>
+          <div class="card-block">
+            <div class="card-head"><h3>添加目标</h3><span class="card-hint">群填群号；「我」不用填</span></div>
+            <div class="form-row">
+              <input class="input w-220" id="nName" placeholder="名称，如 手动筛选群">
+              <select class="input" id="nType">
+                <option value="group">群</option>
+                <option value="self">我</option>
+              </select>
+              <input class="input w-220" id="nId" placeholder="群号；我不用填">
+              <button class="btn primary" id="nAdd">添加</button>
+            </div>
+          </div>
+          <div class="card-block">
+            <div class="card-head"><h3>目标列表</h3><span class="card-hint">删除后不再出现在投递目标中</span></div>
+            <div class="row-list" id="targetList"></div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </section>
+</main>
+
+<script src="/traffic.js"></script>
+</body>
+</html>

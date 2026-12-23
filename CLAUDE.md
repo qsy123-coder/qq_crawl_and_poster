@@ -1,0 +1,345 @@
+# QQ 合并聊天记录采集 / 加工工作流（项目记忆）
+
+> 新会话先读本文件；按日期记录的历史变更已移到 `docs/claude-changelog.md`。
+> 工作目录：`F:\Projects\qq_crawl_and_poster`
+> 协议端：便携 QQ（NapCat 4.18.42 + SnowCat winmm/V8 注入）
+> 发布台：`http://127.0.0.1:8788`（`python -m qq_feed web`，开机由 `Startup\qqfeed_web.vbs` 用 pythonw 自启，`guard.py` 每 15s 守护）
+
+---
+
+## 1. 固定规则（用户定的，必须遵守）
+
+1. **散的聊天记录只能进「消息中转群」**，不允许出现在「我」的会话或最终群里。
+2. **最终发给「我」的只能是一条条合并聊天记录卡片**（外加末尾频道引流卡片），不能有任何散图/散文本。
+3. 合并记录最后要有引流信息：
+   - 记录内部最后一个节点：`点击链接加入腾讯频道【Cosplay美少女鉴赏频道】：https://pd.qq.com/s/glupvevtc7`
+   - 紧跟其后发一张频道邀请卡片（`com.tencent.channel.invite`）。
+4. 最终成品先发「聊天记录手动筛选群」741167997，由用户人工复核；用户说发「我」才发「我」。
+5. 只保留**二次元/美女图片分享**类记录；聊天、工具界面、梗图、考卷、纯文字、纯视频一律过滤。
+6. 同一条原始消息里的多张图片必须合并为一个节点，不能拆成多条。
+7. 嵌套转发的**内容要展开**进合并记录，绝不能输出 `[嵌套聊天记录]` 这种点不进去的占位。
+
+---
+
+## 1.1 UI 规范（强制）
+
+- 唯一规范文档：`docs/ui-design-system.md`；唯一实现：`qq_feed/static/style.css`（自然有机风：大地色 / 纸感 / 大圆角 / 衬线标题）。
+- 所有页面（`/`、`/merged`、`/traffic`、`/expand` 及以后新增）必须使用同一套公共顶栏、组件类名和 CSS 令牌，**不得自己写样式**。
+- 禁止页面 HTML 写 `<style>`，禁止 HTML/JS 写 `style="..."` 或 `el.style.*` 做视觉；显隐用 `.hidden` + `classList`；新样式先加进 `style.css` 并登记到 `docs/ui-design-system.md`。
+- 顶栏导航顺序：发布台 `/` → 频道扩展 `/expand` → 合并记录 `/merged` → 引流配置 `/traffic`。
+- 布局：`/`、`/traffic`、`/expand` 用固定工作台 `.layout`（`.sidebar` + `.resizer` + `.detail`）；`/merged` 用文档流 `body.page` + `.page-main.wide` + `.merged-grid`。
+- 自查：`grep -n "<style\|style=" qq_feed/static/*.html qq_feed/static/*.js` 应无输出。
+
+---
+
+## 2. 环境、账号、群
+
+### 2.1 目录
+
+```
+F:\Projects\qq_crawl_and_poster\
+  collector.py                 采集/展开/导出/原卡转发
+  send_cards_with_channel.py   重建合并记录 + 频道卡 + 去重/清理
+  cleanup_leaks.py             清理散消息（本地）
+  relay_fetch.py               抓中转群合并记录 + 下载媒体
+  classify_relay.py / classify_records.py   CLIP+人脸筛选
+  process_relay_send.py        中转群记录加工 + 发手动筛选群
+  manual_keep.txt              人工确认的最终记录 ID
+  config.json / config.yaml    OneBot 与发布台配置
+  models\                       lbpcascade_animeface.xml、clip ONNX
+  out\group_<群号>\records\     采集结果
+  out\relay_<中转群号>\records\  中转群抓取结果
+  vendor\snowcat\qqportable\   便携 QQ + NapCat（改这里，不动 Program Files）
+  qq_feed\                     发布台（web/planner/publisher/expand/merged/violation…）
+  data\                        qq_feed.db、auth/、fingerprints/、proxies.json、media/、sources.json
+  docs\                        PRD、ui-design-system.md、claude-changelog.md
+  tests\                       单测（python -m unittest discover -s tests）
+```
+
+### 2.2 QQ / NapCat
+
+- 官方安装 `C:\Program Files\Tencent\QQNT` **不要改**；便携副本 `vendor\snowcat\qqportable`。
+  - 关键文件：`QQ.exe`、`winmm.dll`、`snowcat-boot.js`、`napcat.mjs`（4.18.42）、`node_modules`（express/ws）、`native\packet\MoeHoo.win32.x64.node`、`native\napi2native\*`。
+  - `config\onebot11_<uin>.json`：OneBot HTTP **3001**（便携端专用，旧 `F:/Projects/bots/napcat` 的 3000 不要混用）。
+  - `config\napcat_<uin>.json`：`packetBackend: auto`。
+- 启动/停止：
+
+```bat
+cd /d F:\Projects\qq_crawl_and_poster\vendor\snowcat\qqportable
+.\QQ.exe --enable-logging -q <QQ号>
+taskkill /F /IM QQ.exe /T
+```
+
+- 注入成功标志：`nc-boot.log` 出现 `injected` 和 `napcat imported ok`，`127.0.0.1:3001` 监听；失败则 taskkill 后等 8–10 秒重试。
+- 便携端会顶掉官方客户端；用户要用电脑登录时先停便携端。
+- NapCat WebUI `:6099/api`（登录 token = `sha256(webui_token + '.napcat')`）：查快速登录列表、取/刷新登录二维码。发布台「扫码登录」走 `/api/napcat/qr/*`。
+- 真实登录过（有 `onebot11_<uin>.json`）的号才会被 OnlineBot 监听；不在快速登录列表时需先在 `/merged` 顶栏「扫码登录」扫码。
+
+### 2.3 账号（4 个发布账号 + 合并记录角色）
+
+| QQ | 昵称 | 用途 | 源群 1127523449 |
+|---|---|---|---|
+| 1420286242 | Auila | 合并记录发送端；发布账号 | 不在 |
+| 3372543343 | zzz7521 | 源群采集、原卡转发；发布账号 | 在 |
+| 2175075194 | Xoo | 备用；发布账号 | 不在 |
+| 3092213701 | — | 发布账号；合并记录署名号（`merged.attribution_uin`，用户指定） | 不在 |
+
+- 合并记录排期：署名 3092213701，投递账号 3372543343 / 1420286242 各每天上限 6 条（窗口 12:30–23:00）。
+- 四账号代理（Clash Verge 监听，`data/proxies.json`）：217→17891、337→17892、142→17893、309→17894；Clash 必须保持 `mode=rule`。换订阅/切 profile 后需把 merge/groups 增强文件挂到新 profile（监听 + `qq-out-<uin>` fallback 组）。
+- 指纹 `data/fingerprints/<uin>.json`（固定）；登录 cookie `data/auth/<uin>.json`（p_skey 固定 48h 过期，到期重扫）。
+
+### 2.4 群
+
+| 群号 | 名称 | 用途 |
+|---|---|---|
+| 1127523449 | AAA非转基因玉米油批发 | 源群（采集） |
+| 1126407594 | 消息中转群 | 散消息 / 用户投递未加工记录 |
+| 741167997 | 聊天记录手动筛选群 | 成品投放，用户人工复核 |
+| 1137275914 | 聊天记录素材群 | 备用素材 |
+
+### 2.5 发布台模块与配置（config.yaml）
+
+```
+qq_feed/
+  web.py / guard.py / cli.py          HTTP 服务(:8788)、守护、CLI
+  store.py / accounts.py / planner.py 帖子库、账号额度与选号、一键排期/reflow
+  browser.py / fingerprint.py / proxy_pool.py   浏览器、指纹隔离、代理自愈
+  publisher.py                        频道发帖 DOM 自动化 + 结果校验
+  ramp.py / opday.py                  爬坡档位、风控熔断、运营日(12:30→次日01:00)
+  api.py / normalize.py / media.py / sources.py / douyin.py   采集、原图 /o=、来源管理
+  violation.py                        违规检测与发布后巡检
+  expand*.py / merged*.py / napcat.py 频道扩展 / 合并记录 / 便携 QQ
+  static/                             index、expand、merged、traffic 页面与 style.css
+```
+
+```yaml
+merged:
+  source_uin: "3372543343"; send_uin: "1420286242"
+  attribution_uin: "3092213701"; stage_to: "1420286242"
+  source_group: "1127523449"; relay_group: "1126407594"; filter_group: "741167997"
+  napcat_dir: 'F:/Projects/qq_crawl_and_poster/vendor/snowcat/qqportable'
+publish:
+  daily_target: 16; ramp: {enabled: true, stages: [8,10,12,14,16], days_per_stage: 2, pause_hours: 24}
+expand:
+  max_posts_per_account_day: 50   # 每号实际上限用 settings expand_acc_limit_<uin>，默认 3
+  trailer_image: data/media/expand/link_white_center.png
+  traffic_text: "（AI角色女友/漫画）↓"
+```
+
+---
+
+## 3. 工作流 A：从源群采集 → 中转群 → 筛选群
+
+1. 用 3372543343 采集（只有它在源群）：
+   ```bat
+   python collector.py --group 1127523449 --pages 250 --page-size 50 scan
+   python collector.py --group 1127523449 --pages 250 --page-size 50 collect
+   ```
+2. 只处理 `out\group_1127523449\records` 下有 `record.json` 的记录（服务器过期卡片失败正常）。
+3. 按第 5 节筛选，生成 `manual_keep.txt`。
+4. 加工并发送到手动筛选群：
+   ```bat
+   python send_cards_with_channel.py --group 1127523449 --to 741167997 ^
+     --ids-file manual_keep.txt --require-packet --relay-group 1126407594 --force
+   ```
+   - `--require-packet`：没有 packet 后端就拒发，防止散消息泄漏。
+   - `--relay-group`：packet 失败散消息只进中转群，再把合并卡转给目标。
+5. 校验：目标 `records == cards`，`other == 0`。
+
+> 原卡直转（不重建、不追加引流）：`collector.py cards --cards cards.json --to ...`
+
+---
+
+## 4. 工作流 B：用户把未加工合并记录发到中转群
+
+1. 用户把带其他引流的合并记录转发到 `1126407594`。
+2. 抓取 + 下载媒体：`python relay_fetch.py 1126407594 30` → `out\relay_1126407594\records\<卡片消息ID>\`。
+3. 分类（先展开嵌套）：`python classify_relay.py` → `out\relay_decisions.json` + `relay_sheet.jpg`。
+4. 人工复核写入 `relay_keep_ids.txt`（每行一个卡片消息 ID）。
+5. 加工 + 发筛选群：`python process_relay_send.py`（展开嵌套、合并多图、剔除旧引流/卡片、末尾追加我们的引流、packet 发 `741167997`、紧跟频道邀请卡）。
+6. 校验：`记录数 == 频道卡数`，`other == 0`。
+
+---
+
+## 5. 筛选规则（从粗到细）
+
+1. **纯文字**：无任何 `image` 段 → 丢。
+2. **有效图片**：本地文件存在且 ≥4KB、magic 为 JPEG/PNG/GIF/WebP/BMP；没有一张有效图 → 丢。
+3. **预览可见**：前 4 个合并节点内至少一张有效图。
+4. **语义**（CLIP zero-shot + 人脸）：
+   - 保留：anime illustration of a beautiful girl / anime girl artwork / photo of a beautiful woman / cosplay photo / video game screenshot of an anime girl
+   - 丢弃：chat conversation / text document / meme / web page / software UI
+   - 规则：CLIP top-1 是保留类 → 留；或检测到动漫/真人脸且 keep ≥ 0.25 → 留。
+5. **聊天文字占比**：`(文本条数 > 20 且字符 > 300)` 或 `(字符 > 300 且图片 < 5)` → 丢。
+6. **人工复核**：看首图缩略图总览；工具界面/满屏动漫头像 UI、聊天截图、梗图、考卷、街拍全丢。
+7. **嵌套必须先展开再统计**，否则“图片全在嵌套里”会被误判无图。
+
+---
+
+## 6. 合并 / 加工规则
+
+- 展开：`forward` 段有 `data.children` → 递归展开为普通节点，保留原发送者和时间；绝不输出 `[嵌套聊天记录]`。
+- 合并：相同 `user_id` + 相同 `time` + 前一条是纯媒体（image/video/face/mface）→ 合并为一个节点。
+- 排序：按 `time`；新版 `message_seq` 是随机大整数，不能排序/当锚点。
+- 发送节点：`user_id`/`nickname`/`time`/`content`/`message` 都要给；图片 `file` 用**绝对路径**。
+- 末尾追加我们的引流文案节点，随后单独发频道卡。
+- 频道卡：`send_private_msg`/`send_group_msg`，`app=com.tencent.channel.invite`，`view=contact`，字段 `title/tag/hostUin/expire/jumpUrl/hostUrl/iconImage/buttonDesc/qunTagIcon`。
+- 文本过滤 `strip_traffic`：删 http(s)://、`www.`、裸域名、邮箱、频道/加群/关注等引流文本；`json/xml/ark/share/link/miniapp` 整段丢。入库、重拉、投递三处都会执行。
+
+---
+
+## 7. 发送通道规则（最重要）
+
+- **给「我」或最终群发送必须走 packet 后端**：发送前 `POST /nc_get_packet_status`，`status != ok` 直接拒绝。
+- 非 packet 重建会把节点当普通消息先发到目标会话（散消息泄漏），只允许指向中转群 `1126407594`。
+- QQ 多消息接口不接受 Ark 卡片节点 → 频道卡只能“记录末尾文本引流 + 紧跟一张卡片”。
+- 页面上投递规则同样强制：`packet_ok()` 不通过就拒发，`send_record` 只用 packet。
+- 合并记录投递采用**两段式**（2026-12-22 起，解决电脑端「暂不支持该消息类型」）：
+  1. 署名号把每个节点当普通消息私聊发给投递号（只进私聊）；
+  2. 投递号拉私聊历史按“sender=署名号 且 time>=t0”取自己视角的 message_id；
+  3. `send_group_forward_msg` / `send_private_forward_msg` 只传 `{type:"node",data:{id}}` 原生转发，resid 可解析；
+  4. 发送前校验 `verify_group_forward`（新卡 real_seq > before_max 且不重复，或服务器 `last_sent_time` 增长），本地回显直接拒绝并清空 stage；
+  5. 暂存必须新鲜（≤1h）、`stage_sig` 与当前引流配置匹配，否则重新准备；改图/改文/改引流后重发带 `resend`。
+- 单节点图片总大小 > 1400KB 时 `prepare_stage_media` 自动生成压缩 JPEG 副本（缓存 `%TEMP%\qq_feed_send_media`，并行 + draft，多档 1600/86→1200/80），不改原文件；未压缩大节点会导致群合并转发本地回显。
+- 合并记录排期 `merged_sched.py`：status=approved 池按「未发群数 → 已发群数 → reviewed_at DESC, id DESC」；每号每日上限 `sched_max_<uin>`（默认 6，支持 `sched_max_day_<uin>="YYYY-MM-DD:N"` 当日覆盖）；每 30s 检查；失败写 `merged_sched_error_<uin>`，超时写 overdue；投递历史表 `merged_deliveries`（append-only，成功不改 approved）。
+
+---
+
+## 8. 删除 / 同步规则
+
+- `delete_msg`（recall）只适合 2 分钟内；C2C 超时报 `c2c custom recall beat`。
+- 本地删除：`MsgService.deleteMsg(peer, [msgId])` 一次一个 ID；服务器/漫游删除：`clearMsgRecords(peer)` 或 `clearLocalMsgRecordsByRoamFlag(peer, true)`，成功后**重启 QQ 验证**。
+- 手机端本地缓存不会自动消失，需在手机 QQ 手动清空会话。
+- `real_seq` 与 `message_seq` 不可混用，不能用序号阈值判断新旧（曾误删全部卡片）。
+- 清理泄漏：发送前记录历史 ID 集合，发送后删除“不在旧集合且不是 json/file”的消息；或整会话 purge 后重发。
+
+---
+
+## 9. 脚本与命令速查
+
+```bat
+:: 源群采集 / 打包 / 原卡直转
+python collector.py --group 1127523449 --pages 250 --page-size 50 scan
+python collector.py --group 1127523449 --pages 250 collect
+python collector.py --group 1127523449 bundle --to 1420286242
+python collector.py --group 1127523449 cards --cards cards.json --to 1420286242
+
+:: 重建 + 引流 + 发送
+python send_cards_with_channel.py --group 1127523449 --to 1420286242 ^
+  --ids-file manual_keep.txt --purge-first --require-packet --relay-group 1126407594 --force
+
+:: 中转群
+python relay_fetch.py 1126407594 30
+python classify_relay.py
+python process_relay_send.py
+
+:: 清理 / 发布台 / 原图重下
+python cleanup_leaks.py --group 1127523449 --to 1420286242
+python -m qq_feed web
+python -m qq_feed redownload-qq [--ids ...] [--all] [--dry-run]
+
+:: 单测
+python -m unittest discover -s tests
+```
+
+`send_cards_with_channel.py` 参数：`--min-images N`、`--valid-images`、`--preview-image`、`--ids-file`、`--purge-first`、`--require-packet`、`--relay-group`、`--force`、`--dry-run`。
+
+发布台页面与入口：
+- `/` 发布台：内容库待审/已通过/排期/已发布/已跳过；一键排期（主频道，按库存 7 天×档位目标）；顶部库存条、爬坡卡、超时预警、违规标；右上「账号 / 来源 / 工具 / 暂停发布」。
+- `/expand` 频道扩展：频道 / 排期 / 已发布 / 已通过 / 账号 / 记录；发现并加入（32 个二次元关键词、ACG 强词过滤、排除百合/乙女/短剧/代肝等）、排期（默认每号 3 条/天，可在排期页改、每号库存 = 库存天数 5×上限、频道平铺、主频道避让 90 分钟、末尾自动追加引流图 + 预设文案）、已发布可重新排期、违规标记。
+- `/merged` 合并记录：拉取/待审/改图改文改引流/两段式投递/扫码登录/定时排期/投递历史。
+- `/traffic` 引流配置：全局默认 + 按目标覆盖 + 引流预设。
+- 共享内容池 `post_pool`（UI 叫「已通过」）：`Store.approve` 只入池不排期；主频道 `Planner.plan_fill` 与扩展 `pick_content_post` 各自从池中取 approved 且未被对方占用的帖子；跳过违规帖。
+
+---
+
+## 10. 验证清单（每次发送后必须做）
+
+1. `get_group_msg_history` / `get_friend_msg_history` 拉最近 1000 条。
+2. 统计 `records`（合并记录卡）、`cards`（频道邀请卡）、`other`（其它）。
+3. 通过标准：`records == cards`，`other == 0`，且预览里有 `[图片]`。
+4. 若 `other > 0` 先清理再交付；不要带散消息结束。
+
+---
+
+## 11. 当前功能状态摘要（截至 2026-12-23）
+
+- **发布台账号与风控**：4 账号各独立 profile/代理/指纹；p_skey 48h 到期，面板提前提醒；强制扫码会清旧 cookie 重新取码。风控事件表 `publish_risk_events`；`infra_fail`（网络/超时/250000/编辑器未就绪等）只重试不熔断；`captcha`/`platform_limit` 才暂停 24h；登录过期不熔断。运营日窗口 12:30→次日 01:00。
+- **主频道排期**：`Planner.plan_fill` 按当天档位额度（ramp 叠 [8,10,12,14,16]，每档 2 天）从共享已通过池分配，账号额度按档位轮换；库存默认 7 天；`reflow` 幂等；同账号主/扩展间隔 90 分钟；发布失败重试 `retry_delays_minutes [2,5,15]`；超时未发（60s+）在页面标红并可跳转。
+- **发布器**：上传等 `.upload-left` 进度消失且按钮可用；清草稿确认正文空+预览 0；处理“必选版块/不选择版块”；识别登录弹窗（`LoginRequired`）和「暂无发帖权限」（不重试，频道拉黑）；识别页面 toast 违规文案。
+- **频道扩展 /expand**：默认窗口 12:30–00:00、同号间隔 90 分、主频道前后避让 90 分、每号每日上限 `expand_acc_limit_<uin>`（默认 3，可页面改）、全局上限 = 各号之和、库存天数 5（每号库存 = 天数×上限）、按账号最少排期轮转频道做到全频道覆盖、今天补满到 24 点并回收最晚未来排期。已发布可单条重新排期（`pinned=1`）；排期可「立即发布」/「应用预设」。发布时正文末尾追加 `expand_traffic_text`（全局）或单卡 `extra_text`，单卡 `__none__` 表示不追加；图片末尾追加引流图。发现并加入支持暂停/继续/进度、30s 超时、重启中断自动恢复、加入需答题/审回答/无发帖权限的频道自动拉黑。
+- **违规标记**：`posts`/`expand_jobs` 都有 `violation*` 与 `feed_*` 列；发布响应违规文案、页面 toast、后台巡检（每 10 分钟调 `GetFeedDetail`）都会标 `violation=1`；发帖台/扩展卡片红标显示；违规帖不进排期池。手动标记 API `POST /api/posts/<id>/violation`。
+- **原图采集**：QQ 频道图片统一把 `/b=` 换成 `/o=` 下载原图（校验 `orig_size`/MD5，仅告警）；视频已是 feed 最高画质。
+- **代理**：Clash Verge 多监听 17891–17894 + `qq-out-*` fallback 组；`proxy_pool.ensure()` 与 web `_heal_proxy()` 自动拉起/热重载；代理不可用 fail-closed 不回退直连。当前有效节点：217=日本anytls07、337=瑞士01、142/309=日本-hy2（换订阅需同步更新）。
+- **⚠ 运行状态（2026-12-23 16:54 用户要求）**：频道扩展全部停止——`expand_enabled=0`、`expand_paused=1`、`expand_schedule.enabled=false`、已清空全部 scheduled 任务；恢复时在 `/expand` 打开扩展并点「一键排期」。主频道发布台与合并排期不受影响。
+- **合并记录**：署名 309；投递号 337/142（各 6 条/天）；`/api/merged/stage_batch` 批量准备；压缩阈值 1400KB；本地回显校验；`/merged` 顶栏「扫码登录」弹窗（WebUI 二维码，2s 轮询）。
+
+---
+
+## 12. 常见坑（精简版；按日期详情见 `docs/claude-changelog.md`）
+
+### 协议端 / 注入
+1. 旧 NapCat 在 QQ 9.9.37 上注入即退出，必须用 SnowCat winmm.dll + V8 钩子；远程调试端口启动即退。
+2. 缺 `node_modules`（express/ws）→ NapCat 不启动；缺 `native/packet/MoeHoo.win32.x64.node` → packet 加载器缺失。
+3. QQ 关闭后等 8–10 秒再启动；先确认进程计数归零，太早启动会命中单实例锁秒退/nc-boot.log 不生成。
+4. 便携端与官方客户端不能同时登录同一账号。
+5. Lagrange/LLOneBot 路线走过均不可用（签名 404 / VMProtect+审核制）。
+
+### 历史 / 展开
+6. `get_group_msg_history` 的 `message_seq=0` 依赖 AIO 首屏；向上翻页用最旧消息 `message_id` + `reverseOrder=true`，按 message_id 去重。
+7. `message_seq` 是随机大整数，按 `time` 排序；账号不在群则 `get_group_member_list` 为空、发送报 110。
+8. `get_forward_msg` 用长 msgId；自己刚发的卡用短 ID 可能查不到；短↔长映射重启失效。
+9. 过期合并记录返回“消息已过期或者为内层消息”，无法恢复；图片 URL 的 rkey 会过期，采集时立即下载。
+10. 下载媒体可能无扩展名，按 magic 识别/重命名。
+
+### 合并 / 嵌套 / 多图
+11. 一条消息的多图会被拆成多个同 sender 同 time 节点，必须合并；嵌套不展开会输出占位，必须递归展开。
+12. 嵌套展开后节点可能很多（约 100 节点上限）；部分场景 sender 会塌缩成转发者，内容/时间/图片仍在。
+13. 视频段 `url` 可能是本地路径或只有 `fileUuid`：`merged_core` 用 file_uuid + 群号换 CDN（兼容 `NTV2COMPAT` 包装）；`napcat.mjs` 已改成 deferred 由卡片群解析；连续失败会熔断，不要反复重试过期视频。
+
+### 发送 / 卡片
+14. 非 packet 重建会向目标会话泄漏散消息；Ark 节点无法进合并记录（packet 上传失败 / 非 packet 过滤）。
+15. 频道卡字段要全（`tag/hostUin/expire/jumpUrl/hostUrl`）；发送图片 `file` 必须绝对路径。
+16. 发送状态文件按 `group + target` 分开（`sent_with_card_<群>_<QQ>.json`）；NapCat 返回 res_id 错误但卡片可能已创建，以历史为准。
+17. 电脑端「暂不支持该消息类型」真因是 packet 的 resid 客户端解析不了；解法是两段式原生转发 + `native-forward.flag` 补丁（备份 `napcat.mjs.bak_ark_native` / `.bak_extra_norm`）。
+18. 投递号不在目标群 → packet 预上传取不到 uKey（`Cannot read properties of undefined (reading 'uKey')`）；署名号必须真实登录过。
+19. stage 复用必须校验新鲜度 + `stage_sig`，超时/改引流要重新 stage；失败后清空 stage；服务器侧 `real_seq`/`last_sent_time` 校验防本地回显假成功。
+
+### 过滤 / 分类
+20. OpenCV 5.1 headless 无 `CascadeClassifier`，需 `opencv-python-headless==4.10.0.84`；lbpcascade 对遮脸/全身漏检，只作辅助。
+21. CLIP 会把满屏动漫头像的工具 UI 误判为动漫图，必须加 UI 提示词 + 人工缩略图复核。
+22. pip 用清华镜像；CLIP 从 hf-mirror 下 `Xenova/clip-vit-base-patch32` quantized ONNX；GitHub 走 gh-proxy/ghfast。
+
+### 删除 / 同步
+23. 批量 `clear_self_msg`/`deleteMsg` 常只删第一条，逐条最稳；AIO 历史刷新有延迟（几十秒到几分钟）。
+24. 序号阈值不可靠（C2C `real_seq` 很小而 `message_seq` 很大），曾因此误删全部卡片。
+
+### 发布台 / 浏览器
+25. Bash 里 `$_`、反斜杠、中文路径易被转义；脚本用绝对路径/正斜杠，复杂逻辑写文件。`python -I -` 不把当前目录加 `sys.path`，导入项目模块不要用 `-I`。
+26. 写 config.yaml 不要用 `s.index('publish:')` 切块（`auto_publish:` 也含 `publish:`），用 `yaml.safe_load` 或整块替换。
+27. 指纹 UA 不要伪造低版本 Chrome，否则海外 IP 会卡 TEO 挑战（页面空白/找不到编辑器）；UA 用本机真实完整版本，账号差异靠 viewport/硬件/WebGL/canvas seed。
+28. TEO 挑战对 urllib 直连 `GetGuildFeeds` 返回 HTML → 用 `FeedBrowser` 在无头 Chrome 页面内同源 fetch。
+29. 发布页常见失败：`no-request`（未触发 PublishFeed，多因必选版块未选/按钮被遮/未水合）、`no-confirmation`、`no-permission`（页面提示暂无发帖权限）、验证码/登录弹窗、上传未完成。上传要等进度结束且按钮可用；草稿异步回填需清空确认；失败后尝试清草稿并 reload 重试。
+30. 未加入频道时编辑器占位就是「暂无发帖权限」，不能据此拉黑；要加入并刷新后检查 `_check_joined_post_permission`（只扫编辑器/提示节点，不扫整页 body）。
+31. 帖子标题在 NapCat forward 段没有，按发送者拼，不要做唯一标识（用 `message_id`）。
+32. 换 Clash 订阅/profile 后 `qq-out-*` 组和 4 个监听会丢；节点大面积失效时把可用节点提到各组最前并重启 Clash；Clash 重启可能把 `mode` 重置为 global，需通过 9097 控制器 PATCH 回 `rule`。
+33. 合并记录/扩展的定时线程、`guard.py` 与 `Startup` 自启：改完代码重启 `python -m qq_feed web`（或让 guard 拉起），确认端口与日志 `logs/qq_feed.log`。
+
+---
+
+## 13. 参考文档
+
+- 历史变更流水：`docs/claude-changelog.md`
+- PRD：`docs/merged-workflow-prd.md`、`docs/merged-delivery-history-prd.md`、`docs/publish-console-prd.md`、`docs/source-pull-prd.md`、`docs/channel-posting-ramp-prd.md`、`docs/channel-expansion-prd.md`
+- UI：`docs/ui-design-system.md`
+- 备份约定：改代码/DB 前先 `.bak_<主题>`；数据库备份在 `data/qq_feed.db.bak_*`；回滚直接覆盖对应文件并重启服务。
+
+---
+
+## 14. 当前交付基线
+
+- 发布台 8788 已集成合并记录流水线（`/merged`、`/traffic`）、频道扩展（`/expand`）与主频道发布台（`/`）。
+- 合并记录两段式投递已实测（署名 309 → 投递 337/142，原生转发 resid 可解析）；目标会话只出现记录卡 + 频道卡。
+- 筛选：纯文字/无效图/文字占比/CLIP+人脸；详情可删图、上下移、改正文、改逐条引流。
+- 源群筛选成品 `manual_keep.txt`（15 条）；中转群 2026-12-09 批次 10→9，均已按记录+频道卡投递。
+- 频道引流：`https://pd.qq.com/s/glupvevtc7`（Cosplay美少女鉴赏频道）。

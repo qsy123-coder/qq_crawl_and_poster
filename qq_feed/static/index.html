@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QQ频道发布台</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <div class="brand-text">
+      <h1>QQ频道发布台</h1>
+      <span>审核 · 排期 · 发布</span>
+    </div>
+  </div>
+
+  <nav class="topnav" aria-label="主导航">
+    <a class="nav-item active" href="/">发布台</a>
+    <a class="nav-item" href="/expand" title="自动发现/加入频道并复用发布">频道扩展</a>
+    <a class="nav-item" href="/merged" title="合并聊天记录流水线">合并记录</a>
+    <a class="nav-item" href="/traffic" title="自定义引流内容">引流配置</a>
+  </nav>
+
+  <div class="topbar-status">
+    <span class="status-pill" id="today-pill" title="今日已发布 / 每日总容量">
+      今日 <b id="c-today">-</b><span class="pill-divider">/</span><b id="c-capacity">-</b>
+    </span>
+    <span class="status-pill" id="queue-pill">队列 <b id="c-queue">0</b></span>
+    <span class="status-pill account-summary" id="login-pill">
+      <span id="login-avatars" class="avatar-stack"></span>
+      <span id="login-badge">账号状态未知</span>
+    </span>
+  </div>
+
+  <div class="topbar-actions">
+    <button id="btn-accounts" class="btn ghost" title="账号管理 / 扫码登录">账号</button>
+    <div class="menu-wrap">
+      <button id="btn-tools" class="btn ghost" aria-haspopup="true" aria-expanded="false" title="检测登录态、同步 feed id">
+        工具 <span class="caret" aria-hidden="true">▾</span>
+      </button>
+      <div id="tools-menu" class="menu hidden" role="menu">
+        <button id="btn-check" role="menuitem">检测登录态</button>
+        <button id="btn-sync" role="menuitem">同步 feed id</button>
+      </div>
+    </div>
+    <button id="btn-pause" class="btn warn">暂停发布</button>
+  </div>
+</header>
+
+<div id="top-zone" class="top-zone">
+<div id="banner" class="banner hidden"></div>
+<div id="overdue-alert" class="overdue-alert hidden"></div>
+
+<section id="ramp-card" class="ramp-card hidden">
+  <div class="ramp-row">
+    <span class="ramp-badge" id="ramp-badge">档位 —</span>
+    <span id="ramp-text" class="ramp-text"></span>
+    <span class="sp"></span>
+    <button type="button" class="btn ghost small" id="ramp-rollback">回退一档</button>
+    <button type="button" class="btn ghost small" id="ramp-advance">晋级一档</button>
+    <button type="button" class="btn primary small" id="ramp-resume">继续爬坡</button>
+  </div>
+  <div id="ramp-events" class="ramp-events"></div>
+</section>
+
+<section id="inventory-card" class="ramp-card inventory-card hidden">
+  <div class="ramp-row">
+    <span class="ramp-badge">发布台库存</span>
+    <span id="inv-text" class="ramp-text"></span>
+    <span class="sp"></span>
+    <label class="ramp-field">库存天数
+      <input class="input num inv-num" id="inv-days" type="number" min="1" max="60" step="1">
+    </label>
+    <label class="ramp-field">每号库存上限
+      <input class="input num inv-num" id="inv-peracct" type="number" min="0" max="1000" step="1" title="0 表示不限">
+    </label>
+    <button id="inv-save" class="btn ghost small" title="保存库存分配后，点「一键排期」按新库存重新分配">保存库存</button>
+    <span id="inv-hint" class="hint"></span>
+  </div>
+</section>
+</div>
+
+<div class="v-resizer" id="v-resizer" title="上下拖动调整上方区域高度，双击复位"></div>
+
+<main class="layout">
+  <aside class="sidebar">
+    <div class="sidebar-head">
+      <div class="sidebar-title">
+        <h2>内容库</h2>
+        <div class="content-actions">
+          <button id="btn-sources" class="btn ghost small" title="管理采集来源（QQ频道 / 抖音作者）">来源</button>
+          <button id="btn-crawl" class="btn small" title="拉取全部启用来源">采集</button>
+          <button id="btn-crawl-stop" class="btn warn small" title="停止当前采集" disabled>停止</button>
+          <button id="btn-plan-all" class="btn ghost small" title="按发布台库存从共享已通过里分配主频道排期（独立，不联动扩展）">一键排期</button>
+        </div>
+        <div class="menu-wrap acct-filter-wrap">
+          <button id="acct-filter-btn" type="button" class="select acct-select-btn"
+                  aria-haspopup="true" aria-expanded="false" title="按发布账号筛选">
+            <span id="acct-filter-avatar" class="acct-current-avatar"></span>
+            <span id="acct-filter-label" class="acct-current-label">全部账号</span>
+            <span class="caret" aria-hidden="true">▾</span>
+          </button>
+          <div id="acct-filter-menu" class="menu acct-menu hidden" role="listbox" aria-label="发布账号"></div>
+        </div>
+      </div>
+      <nav class="segmented" id="tabs" aria-label="状态筛选">
+        <button data-status="pending" class="seg active">待审 <b id="c-pending">-</b></button>
+        <button data-status="pool" class="seg" title="已审核通过的帖子（发布台与频道扩展共用）">已通过 <b id="c-pool">-</b></button>
+        <button data-status="scheduled" class="seg">排期 <b id="c-scheduled">-</b></button>
+        <button data-status="published" class="seg">已发布 <b id="c-published">-</b></button>
+        <button data-status="failed" class="seg">失败 <b id="c-failed">-</b></button>
+        <button data-status="deleted" class="seg">已删除 <b id="c-deleted">-</b></button>
+        <button data-status="rejected" class="seg">已跳过 <b id="c-rejected">-</b></button>
+      </nav>
+      <div class="filter-row">
+        <select id="source-filter" class="select source-select" title="按来源池筛选" aria-label="来源池"></select>
+        <select id="sort-select" class="select sort-select" title="列表排序" aria-label="列表排序">
+          <option value="newest">最新抓取</option>
+          <option value="oldest">最早抓取</option>
+          <option value="scheduled_asc">排期从近到远</option>
+          <option value="scheduled_desc">排期从远到近</option>
+          <option value="published_desc">发布最新</option>
+          <option value="published_asc">发布最早</option>
+          <option value="created_desc">源帖最新</option>
+          <option value="created_asc">源帖最早</option>
+        </select>
+      </div>
+      <div class="search-wrap">
+        <span class="search-icon" aria-hidden="true">⌕</span>
+        <input id="search" class="search" type="search" placeholder="搜索正文 / 作者 / 版块 / 来源">
+      </div>
+      <div id="stale" class="stale hidden">
+        <span>列表有更新</span>
+        <button id="btn-refresh" class="btn small primary">刷新</button>
+      </div>
+    </div>
+
+    <div id="list" class="list"></div>
+    <div id="list-more" class="list-more hidden"></div>
+
+    <div id="selbar" class="selbar hidden">
+      <span id="selcount">已选 0 条</span>
+      <div class="selbar-actions">
+        <button id="sel-all" class="btn small ghost">全选本页</button>
+        <button id="sel-reject" class="btn small danger">批量跳过</button>
+        <button id="sel-approve" class="btn small primary">批量通过</button>
+        <button id="sel-clear" class="btn small ghost">取消</button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="resizer" id="resizer" title="拖动调整宽度，双击复位"></div>
+
+  <section class="detail" id="detail">
+    <div class="empty-state">
+      <span class="empty-mark" aria-hidden="true"></span>
+      <p>左侧选一条帖子开始审核</p>
+      <span class="empty-hint">只有通过审核的帖子才会进入发布队列</span>
+    </div>
+  </section>
+</main>
+
+<div id="lightbox" class="lightbox hidden">
+  <button class="lb-btn lb-close" id="lb-close" title="关闭 (Esc)">×</button>
+  <button class="lb-btn lb-prev" id="lb-prev" title="上一张 (←)">‹</button>
+  <img id="lb-img" alt="">
+  <video id="lb-video" class="hidden" controls playsinline preload="metadata"></video>
+  <button class="lb-btn lb-next" id="lb-next" title="下一张 (→)">›</button>
+  <div class="lb-count" id="lb-count"></div>
+</div>
+
+<div id="acct-modal" class="modal hidden">
+  <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="acct-title">
+    <div class="modal-head">
+      <h2 id="acct-title">发布账号</h2>
+      <button id="acct-close" class="icon-btn" title="关闭">×</button>
+    </div>
+    <div class="acct-add">
+      <input id="acct-uin" class="input" placeholder="QQ号" inputmode="numeric" maxlength="12">
+      <input id="acct-name" class="input" placeholder="备注（可选）">
+      <input id="acct-cap" class="input num" type="number" min="1" max="50" value="4" placeholder="上限" title="每日上限">
+      <input id="acct-gap" class="input num" type="number" min="5" max="1440" value="90" placeholder="间隔m" title="两条间隔（分钟）">
+      <button id="acct-add-btn" type="button" class="btn primary small">添加</button>
+    </div>
+    <details class="acct-batch">
+      <summary>批量填代理（粘贴 4 行：QQ号 代理地址）</summary>
+      <textarea id="proxy-batch" class="input" rows="5" placeholder="2175075194 http://user:pass@1.2.3.4:8080&#10;3372543343 socks5://user:pass@host:1080&#10;1420286242 http://user:pass@host:8080&#10;3092213701 http://user:pass@host:8080"></textarea>
+      <div class="acct-batch-actions">
+        <button id="proxy-batch-btn" type="button" class="btn primary small">批量保存</button>
+        <button id="proxy-clear-btn" type="button" class="btn ghost small">清空全部代理（恢复直连）</button>
+        <span class="note">保存立即生效，无需重启；保存后逐号点「测试」核对出口 IP。</span>
+      </div>
+    </details>
+    <div id="acct-list" class="acct-list"></div>
+    <p class="note">每个账号一个独立 profile；点「扫码」出二维码，手机 QQ 扫完自动关窗。今日额度按账号分别计数。</p>
+  </div>
+</div>
+
+<div id="sources-modal" class="modal hidden">
+  <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="sources-title">
+    <div class="modal-head">
+      <h2 id="sources-title">采集来源</h2>
+      <button id="sources-close" class="icon-btn" title="关闭">×</button>
+    </div>
+    <div class="acct-add src-add">
+      <select id="src-kind" class="input">
+        <option value="qq">QQ频道</option>
+        <option value="douyin">抖音作者</option>
+      </select>
+      <input id="src-input" class="input" placeholder="粘贴频道分享链接，或直接填频道号 / 抖音作者主页链接">
+      <input id="src-name" class="input narrow" placeholder="名称（可选）">
+      <input id="src-pages" class="input num" type="number" min="1" max="20" value="5" title="拉取页数（1-20）">
+      <button id="src-add-btn" class="btn primary small" type="button">添加并拉取</button>
+    </div>
+    <div class="src-toolbar">
+      <span class="note">手动添加：QQ 频道可填频道号（如 pd12123123）或分享链接；抖音可填主页链接或 sec_uid。</span>
+      <span class="sp"></span>
+      <label class="note">页数 <input id="src-pull-pages" class="input num" type="number" min="1" max="20" value="5"></label>
+      <button id="src-pull-all" class="btn small" type="button">拉取全部启用来源</button>
+    </div>
+    <div id="sources-list" class="acct-list src-list"></div>
+    <p class="note">拉取结果进入「待审核」；删除来源不会删除已抓取的历史帖子。</p>
+  </div>
+</div>
+
+<div id="qr-modal" class="modal hidden">
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="qr-title">
+    <div class="modal-head">
+      <h2 id="qr-title"><span id="qr-avatar" class="qr-avatar"></span>扫码登录 · <span id="qr-who" class="qr-who">-</span></h2>
+      <button id="qr-close" class="icon-btn" title="关闭">×</button>
+    </div>
+    <div class="qr-wrap">
+      <img id="qr-img" class="hidden" alt="登录二维码">
+      <div id="qr-ph" class="qr-ph">正在启动无头浏览器…</div>
+    </div>
+    <p class="qr-tip">手机 QQ（<span id="qr-uin">-</span>）→ 扫一扫</p>
+    <p id="qr-status" class="qr-status"></p>
+    <p class="note">二维码约 45 秒自动重截；扫码成功后本窗口自动关闭。</p>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>合并聊天记录 · 频道发布台</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="page">
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <div class="brand-text">
+      <h1>QQ频道发布台</h1>
+      <span>合并聊天记录</span>
+    </div>
+  </div>
+  <nav class="topnav" aria-label="主导航">
+    <a class="nav-item" href="/">发布台</a>
+    <a class="nav-item" href="/expand">频道扩展</a>
+    <a class="nav-item active" href="/merged">合并记录</a>
+    <a class="nav-item" href="/traffic">引流配置</a>
+  </nav>
+  <div class="topbar-actions">
+    <span id="napcatStatus" class="topbar-note">读取状态…</span>
+    <button class="btn ghost small" id="btnStart" title="启动便携 QQ">启动</button>
+    <button class="btn primary small" id="btnQrLogin" title="启动便携 QQ 并显示二维码，手机 QQ 扫码登录">扫码登录</button>
+    <button class="btn ghost small" id="btnStop">停止</button>
+    <button class="btn ghost small" id="btnRelease" title="停止便携 QQ，把账号释放给手机/电脑登录">释放账号</button>
+    <select class="select hidden" id="switchUin">
+      <option value="3372543343">3372543343</option>
+      <option value="1420286242">1420286242</option>
+    </select>
+    <button class="btn ghost small" id="btnSwitch">切换</button>
+  </div>
+</header>
+
+<main class="page-main wide">
+  <div id="mergedOverdueAlert" class="overdue-alert hidden"></div>
+  <div class="merged-grid">
+    <section class="stack">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>账号</h2>
+          <span class="hint">点账号查看投递数据，点「群聊」展开群组</span>
+          <span class="hint push" id="acctHint"></span>
+        </div>
+        <div class="m-accts" id="acctStrip"></div>
+        <div class="m-groups hidden" id="acctGroups"></div>
+      </div>
+
+      <div class="panel">
+        <div class="row">
+          <span class="hint">拉取来源</span>
+          <select class="select" id="source">
+            <option value="relay">消息中转群 1126407594</option>
+            <option value="group">源群 1127523449</option>
+            <option value="allowed">所有允许群（当前账号）</option>
+            <option value="every">全部群（含禁用）</option>
+          </select>
+          <span class="g-info-chip hidden" id="sourceInfo"></span>
+          <span class="hint">拉取强度</span>
+          <select class="select" id="profile">
+            <option value="quick">快速（50×2）</option>
+            <option value="standard" selected>标准（100×10）</option>
+            <option value="deep">深度（100×30）</option>
+            <option value="full">全量（100×80，慢）</option>
+          </select>
+          <button class="btn primary" id="btnFetch">拉取并筛选</button>
+          <span class="hint" id="fetchHint"></span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="tabs" id="tabs">
+          <button class="tab m-tab active" data-status="pending">待审 <b id="c-pending">0</b></button>
+          <button class="tab m-tab" data-status="approved">已通过 <b id="c-approved">0</b></button>
+          <button class="tab m-tab" data-status="sent">已投递 <b id="c-sent">0</b></button>
+          <button class="tab m-tab" data-status="failed">失败 <b id="c-failed">0</b></button>
+          <button class="tab m-tab" data-status="rejected">已跳过 <b id="c-rejected">0</b></button>
+          <button class="btn ghost small" id="btnStageAll" title="用署名号把已通过的记录一次性准备好（只切一次号）">准备已通过</button>
+          <label class="tabs-only"><input type="checkbox" id="onlyMine"> 只看当前账号</label>
+        </div>
+        <div class="m-list" id="list"></div>
+        <div class="m-empty hidden" id="empty">暂无记录，先在顶部拉取。</div>
+      </div>
+    </section>
+
+    <aside class="stack">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>定时排期</h2>
+          <span id="schedLine" class="panel-hint">读取中…</span>
+        </div>
+
+        <div class="sched-big"><b id="schedNext">—</b><span class="hint" id="schedNextHint">下一轮</span></div>
+        <div class="sched-target">目标：<span id="schedTarget">—</span> · 今日 <span id="schedToday">0</span></div>
+
+        <div class="sched-block">
+          <div class="h" id="schedQueueH">下一条要发的内容</div>
+          <div id="schedNextCard" class="sched-item">
+            <div class="ph"></div>
+            <div class="t"><div class="l1 qc-mute">队列为空</div></div>
+          </div>
+        </div>
+
+        <div class="sched-params">
+          <label>间隔 <input class="input" id="schedGap" type="number" min="5"></label>
+          <label>抖动 ± <input class="input" id="schedJitter" type="number" min="0"></label>
+          <label>窗口 <input class="input" id="schedWinStart" placeholder="12:30"></label>
+          <label>至 <input class="input" id="schedWinEnd" placeholder="23:00"></label>
+          <label>每日 <input class="input" id="schedMax" type="number" min="1"></label>
+          <label class="sched-param-action"><button class="btn ghost small" id="btnSchedSave">保存参数</button></label>
+        </div>
+
+        <div class="sched-sub">轮换群（点一下切换本轮）</div>
+        <div class="sched-groups" id="schedGroups"></div>
+
+        <div class="sched-actions">
+          <button class="btn primary" id="btnSchedToggle">暂停排期</button>
+          <button class="btn ghost" id="btnSchedRun" title="立刻按当前游标投一条">立即投一条</button>
+          <button class="btn ghost" id="btnSchedSkip">跳过本群</button>
+          <button class="btn ghost" id="btnSchedReset">游标归零</button>
+          <button class="btn ghost" id="btnSchedSelf">测试发给自己</button>
+        </div>
+
+        <div class="sched-recent">
+          <div class="sched-sub">最近已发</div>
+          <div id="schedRecent"><div class="hint">还没有排期记录</div></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<div id="napcatQrModal" class="modal hidden">
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="qrLoginTitle">
+    <div class="modal-head">
+      <h2 id="qrLoginTitle">扫码登录便携 QQ</h2>
+      <button id="qrLoginClose" class="icon-btn" title="关闭">×</button>
+    </div>
+    <div class="qr-pick">
+      <label for="qrLoginUin">登录账号</label>
+      <select id="qrLoginUin" class="select">
+        <option value="1420286242">1420286242（Auila）</option>
+        <option value="3372543343">3372543343（zzz7521）</option>
+        <option value="3092213701">3092213701（署名号）</option>
+        <option value="2175075194">2175075194（Xoo）</option>
+      </select>
+    </div>
+    <div class="qr-wrap">
+      <img id="qrLoginImg" class="hidden" alt="登录二维码">
+      <div id="qrLoginPh" class="qr-ph">正在获取二维码…</div>
+    </div>
+    <p class="qr-tip">手机 QQ（<span id="qrLoginPhone">-</span>）→ 扫一扫</p>
+    <p id="qrLoginStatus" class="qr-status"></p>
+    <div class="qr-actions">
+      <button id="qrLoginStart" class="btn primary small">重启并获取二维码</button>
+      <button id="qrLoginRefresh" class="btn ghost small">刷新二维码</button>
+      <button id="qrLoginDone" class="btn ghost small hidden">完成</button>
+    </div>
+    <p class="note">登录成功后会自动检测并关闭窗口；二维码约 2 分钟过期，可点「刷新二维码」。</p>
+  </div>
+</div>
+<div class="m-modal" id="modal"><div class="m-panel" id="panel"></div></div>
+<div class="m-busy" id="busy">
+  <div class="m-busy-box">
+    <div class="m-spinner"></div>
+    <div class="m-busy-text" id="busyText">正在投递…</div>
+    <div class="m-busy-sub" id="busySub"></div>
+  </div>
+</div>
+<div class="m-toast" id="toast"></div>
+<script src="/merged.js"></script>
+</body>
+</html>

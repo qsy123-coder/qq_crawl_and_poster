@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>频道扩展 · QQ频道发布台</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <div class="brand-text">
+      <h1>QQ频道发布台</h1>
+      <span>频道发现与复用</span>
+    </div>
+  </div>
+  <nav class="topnav" aria-label="主导航">
+    <a class="nav-item" href="/">发布台</a>
+    <a class="nav-item active" href="/expand">频道扩展</a>
+    <a class="nav-item" href="/merged">合并记录</a>
+    <a class="nav-item" href="/traffic">引流配置</a>
+  </nav>
+  <div class="topbar-status">
+    <span class="status-pill" id="exp-today-pill" title="今日扩展已发布 / 每日扩展额度">
+      今日 <b id="exp-today">-</b><span class="pill-divider">/</span><b id="exp-quota">-</b>
+    </span>
+    <span class="status-pill" id="exp-sched-pill" title="待发排期 / 库存目标">
+      排期 <b id="exp-sched-count">-</b><span class="pill-divider">/</span><b id="exp-sched-target">-</b>
+    </span>
+    <span class="status-pill" id="exp-next-pill" title="下一条排期时间">下次 <b id="exp-next-at">-</b></span>
+    <span class="status-pill clickable" id="exp-overdue-pill" title="未发布预警（到点未发/重试中/失败）">预警 <b id="exp-overdue-count">0</b></span>
+    <span class="status-pill account-summary" id="exp-login-pill" title="扩展账号可用状态">
+      <span id="exp-login-avatars" class="avatar-stack"></span>
+      <span id="exp-login-badge">账号状态未知</span>
+    </span>
+    <span id="enabledTag" class="status-pill">状态…</span>
+  </div>
+</header>
+
+<div id="exp-banner" class="banner hidden"></div>
+<div id="exp-overdue-alert" class="overdue-alert hidden"></div>
+<section id="exp-overview-card" class="ramp-card hidden">
+  <div class="ramp-row">
+    <span class="ramp-badge">扩展发布概况</span>
+    <span id="exp-overview-text" class="ramp-text"></span>
+  </div>
+  <div id="exp-overview-extra" class="ramp-events"></div>
+</section>
+
+<main class="layout">
+  <aside class="sidebar">
+    <div class="exp-side-head">
+      <div class="exp-head-row">
+        <h2>频道扩展</h2>
+        <div class="exp-actions">
+          <button class="btn primary small" id="btnDiscover" title="按关键词发现频道并自动加入（后台执行，可暂停）">发现并加入</button>
+          <button class="btn ghost small hidden" id="btnPauseTask" title="暂停/继续发现并加入任务">暂停</button>
+          <button class="btn ghost small" id="btnRun" title="立即发布一条（受频率/风控限制）">发一条</button>
+          <button class="btn warn small" id="btnToggle" title="暂停/开启扩展自动发现、自动排期与自动发布">暂停扩展</button>
+        </div>
+      </div>
+      <div class="exp-hint" id="hint"></div>
+      <div id="taskProgress" class="exp-task-progress hidden">
+        <progress id="taskProgressBar" class="exp-progress" max="100" value="0"></progress>
+        <div id="taskProgressText" class="exp-hint"></div>
+      </div>
+      <div class="menu-wrap acct-filter-wrap exp-acct-wrap">
+        <button id="expAcctBtn" type="button" class="select acct-select-btn"
+                aria-haspopup="true" aria-expanded="false" title="按账号切换整页数据">
+          <span id="expAcctAvatar" class="acct-current-avatar"></span>
+          <span id="expAcctLabel" class="acct-current-label">全部账号</span>
+          <span class="caret" aria-hidden="true">▾</span>
+        </button>
+        <div id="expAcctMenu" class="menu acct-menu exp-acct-menu hidden" role="listbox" aria-label="切换账号"></div>
+      </div>
+      <nav class="segmented cols-6 exp-tabs" id="expTabs" aria-label="扩展数据">
+        <button class="seg active" data-tab="channels">频道 <b id="c-ch">-</b></button>
+        <button class="seg" data-tab="schedule">排期 <b id="c-sched">-</b></button>
+        <button class="seg" data-tab="published">已发布 <b id="c-pub">-</b></button>
+        <button class="seg" data-tab="pool">已通过 <b id="c-pool">-</b></button>
+        <button class="seg" data-tab="accounts">账号 <b id="c-acct">-</b></button>
+        <button class="seg" data-tab="jobs">记录 <b id="c-jobs">-</b></button>
+      </nav>
+      <div class="search-wrap exp-search-wrap">
+        <span class="search-icon" aria-hidden="true">⌕</span>
+        <input id="expSearch" class="search" type="search" placeholder="搜索当前列表">
+      </div>
+    </div>
+    <div id="expList" class="list"></div>
+    <div class="exp-side-foot">
+      <details class="more-ops">
+        <summary>更多操作 · 手动加频道 / 关键词 / 只跑自动加入</summary>
+        <div class="filter-row">
+          <input id="kwInput" class="input" placeholder="发现关键词，逗号分隔；留空用配置">
+        </div>
+        <div class="filter-row">
+          <button class="btn ghost small" id="btnJoin">只跑自动加入</button>
+        </div>
+        <div class="filter-row">
+          <input id="chAdd" class="input" placeholder="手动添加频道号或 pd.qq.com/g/xxx">
+          <button id="btnAdd" class="btn ghost small">添加</button>
+        </div>
+        <div class="exp-hint" id="addHint"></div>
+      </details>
+    </div>
+  </aside>
+
+  <div class="resizer" id="resizer" title="拖动调整宽度，双击复位"></div>
+
+  <section class="detail exp-detail">
+    <div class="detail-inner">
+      <div class="detail-scroll" id="expDetail"></div>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast hidden"></div>
+<script src="/expand.js"></script>
+</body>
+</html>
