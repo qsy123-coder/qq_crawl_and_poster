@@ -102,7 +102,7 @@ login:
 
 merged:
   source_uin: "3372543343"       # 采集账号（在源群）
-  send_uin: "3372543343"         # 发送账号（当前只开放这个号）
+  send_uin: "2175075194"         # 默认投递号（允许投递：2175075194 / 1420286242）
   source_group: "1127523449"     # 源群
   relay_group: "1126407594"      # 消息中转群
   stage_group: "1126407594"      # 私聊投递的中转群（先发这里再原生转发，电脑端才能正常显示）
@@ -111,8 +111,8 @@ merged:
   staged_delivery: true           # 两段式：署名号准备 → 投递号原生转发（电脑端可读）
   schedule:                       # 合并记录定时排期
     enabled: true                 # 总开关（页面也可暂停）
-    uin: "3372543343"             # 默认投递号
-    accounts: ["3372543343", "1420286242"]   # 参与排期的投递账号；署名号 309 不在此列
+    uin: "2175075194"             # 默认投递号
+    accounts: ["2175075194", "1420286242"]   # 允许投递账号（仅这两个；337/309 已禁用）
     gap_minutes: 90               # 两条之间至少 90 分钟
     jitter_minutes: 20            # ±20 分钟抖动
     window: ["12:30", "23:00"]    # 每日窗口（中午 12:30 后，配合每天 12 点后开机）
@@ -166,3 +166,42 @@ expand:
     min_lead_minutes: 3          # 新排期距离当前至少多少分钟
     respect_account_cap: false   # 扩展与主频道并行，不再共用主频道 max_per_day 上限
     retry_delays_minutes: [15, 30, 60]
+
+# Telegram 搬运 / 审核 / 发布（tg_feed）
+tg:
+  enabled: true
+  db: data/tg_feed.db
+  media_dir: data/tg/media
+  api:
+    api_id: 0                      # https://my.telegram.org 申请
+    api_hash: ""
+    session: data/tg/main          # Telethon session 文件（相对项目根）
+    proxy: ""                      # 例: socks5://127.0.0.1:17891
+  sources: []                      # 例: [{channel: "@source_channel", name: "源频道", enabled: true}]
+  channel:
+    id: ""                         # 目标频道 numeric id（-100...）或 @username
+    username: ""
+    bot_token: ""                  # BotFather 申请的 bot token（需是频道管理员）
+    discussion_group: ""
+    website_url: ""                # AI 酒馆网站，用于 ?start= 归因
+    signature: ""                  # 每条帖子末尾固定签名
+    ad_text: ""                    # 固定广告文案
+    nsfw: true
+  collect:
+    default_limit: 100
+    max_side: 1600
+    jpeg_quality: 86
+    max_media_mb: 20
+  publish:
+    retry_max: 3
+    retry_delay_minutes: 10
+    max_per_run: 5
+    max_per_day: 40                # 每日自动发布上限（0=不限）
+    interval_seconds: 3
+  track:
+    prefix: ch_main
+    api_key: ""                    # 站点回调 /api/tg/track 的 X-TG-Key，留空不校验
+  bot:
+    poll_timeout: 25
+    welcome_text: "欢迎来到本频道讨论群。点击下方按钮进入网站。"
+    admin_ids: []

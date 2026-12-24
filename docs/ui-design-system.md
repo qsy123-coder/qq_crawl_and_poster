@@ -379,3 +379,12 @@
 - 2026-12-23：发布台新增 `.top-zone` + `.v-resizer` 纵向拖拽条（调整上方提示/爬坡/库存区与内容库高度，持久化 `qqfeed.topH`）；修复排期与扩展同账号间隔冲突导致的超时未发（到期无可用账号时顺延到最早可用时间，扩展避让主频道同步使用完整账号间隔）。
 
 - 2026-12-23：`/merged` 顶栏新增「扫码登录」按钮 + `#napcatQrModal` 扫码登录弹窗（复用 `.modal/.modal-card/.qr-wrap/.qr-ph/.qr-tip/.qr-status/.qr-actions`），支持选账号、重启便携 QQ、刷新二维码和自动检测登录成功。
+
+---
+
+## 12. TG 搬运审核台 `/tg`
+
+- 页面：`body.page` + `.page-main.wide` + `.merged-grid`（左列表 `.panel` + `.tabs .tab` + `.m-list`，右概览 `.stat-grid` + 帖子详情 `.post-head` / `.fields` / `.preview-box`）。
+- 公共顶栏新增最后一个导航项：`<a class="nav-item" href="/tg">TG搬运</a>`（`/`、`/expand`、`/merged`、`/traffic`、`/tg` 一致）。
+- 新增类：`.tg-media-grid`（媒体九宫格）、`.tg-media-tile`（缩略图/视频方块）、`.tg-detail-actions`（详情操作按钮行）、`.tg-preview-text`（发布预览滚动区）。
+- 规则不变：不写 `<style>`、不写 `style="..."`、JS 不写 `el.style.*`。

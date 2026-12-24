@@ -1,0 +1,94 @@
+# -*- coding: utf-8 -*-
+"""tg_feed 配置：读取 config.yaml 的 `tg:` 段，缺省值由 DEFAULTS 补齐。"""
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_CONFIG = ROOT / "config.yaml"
+
+DEFAULTS: dict[str, Any] = {
+    "enabled": True,
+    "db": "data/tg_feed.db",
+    "media_dir": "data/tg/media",
+    "api": {
+        "api_id": 0,
+        "api_hash": "",
+        "session": "data/tg/main",
+        "proxy": "",
+    },
+    # 源频道：channel 支持 @name / https://t.me/name / name
+    "sources": [],
+    "channel": {
+        "id": "",              # 目标频道 numeric id（-100...）或 @username
+        "username": "",
+        "bot_token": "",
+        "discussion_group": "",
+        "website_url": "",     # AI 酒馆网站地址，用于 start 参数归因
+        "signature": "",       # 每条帖子末尾固定签名，可留空
+        "ad_text": "",         # 固定广告文案，可留空
+        "nsfw": True,
+    },
+    "collect": {
+        "default_limit": 100,
+        "max_side": 1600,
+        "jpeg_quality": 86,
+        "max_media_mb": 20,
+    },
+    "publish": {
+        "retry_max": 3,
+        "retry_delay_minutes": 10,
+        "max_per_run": 5,
+        "max_per_day": 40,     # 每日自动发布上限（0=不限）
+        "interval_seconds": 3,
+        "sfw_cover": "",       # 可选：NSFW 帖统一用安全封面
+    },
+    "track": {
+        "prefix": "ch_main",
+        "api_key": "",         # 站点回调 /api/tg/track 时放在 X-TG-Key 头；留空不校验
+    },
+    "bot": {
+        "poll_timeout": 25,
+        "welcome_text": "欢迎来到本频道讨论群。点击下方按钮进入网站。",
+        "admin_ids": [],
+    },
+}
+
+
+def _merge(base: dict, override: dict | None) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in (override or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def tg_cfg(cfg: dict | None) -> dict:
+    """从 qq_feed 的完整 cfg 或直接传入的 tg dict 中取规范化配置。"""
+    if not isinstance(cfg, dict):
+        return copy.deepcopy(DEFAULTS)
+    raw = cfg.get("tg") if isinstance(cfg.get("tg"), dict) else {}
+    if not raw and any(k in cfg for k in ("api", "channel", "sources", "media_dir")):
+        raw = cfg
+    return _merge(DEFAULTS, raw)
+
+
+def load(path: str | Path | None = None) -> dict:
+    p = Path(path) if path else DEFAULT_CONFIG
+    raw = {}
+    if p.is_file():
+        raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    return tg_cfg(raw)
+
+
+def resolve_path(p: str | Path, default_rel: str = "") -> Path:
+    """相对路径按项目根目录解析。"""
+    s = str(p or default_rel)
+    q = Path(s)
+    return q if q.is_absolute() else (ROOT / q)

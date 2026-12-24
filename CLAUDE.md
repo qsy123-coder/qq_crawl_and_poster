@@ -18,6 +18,7 @@
 5. 只保留**二次元/美女图片分享**类记录；聊天、工具界面、梗图、考卷、纯文字、纯视频一律过滤。
 6. 同一条原始消息里的多张图片必须合并为一个节点，不能拆成多条。
 7. 嵌套转发的**内容要展开**进合并记录，绝不能输出 `[嵌套聊天记录]` 这种点不进去的占位。
+8. **每次完成任务后必须提交并推送**：只 `git add` 本次任务相关的文件 → `git commit`（提交信息末尾带 `Co-Authored-By: Claude Code <noreply@anthropic.com>`）→ `git push origin main`。禁止提交 `data/`、`config.json`、媒体/日志/备份等（已在 `.gitignore`）；不要把别人的无关未提交改动一并提交。
 
 ---
 
@@ -26,7 +27,7 @@
 - 唯一规范文档：`docs/ui-design-system.md`；唯一实现：`qq_feed/static/style.css`（自然有机风：大地色 / 纸感 / 大圆角 / 衬线标题）。
 - 所有页面（`/`、`/merged`、`/traffic`、`/expand` 及以后新增）必须使用同一套公共顶栏、组件类名和 CSS 令牌，**不得自己写样式**。
 - 禁止页面 HTML 写 `<style>`，禁止 HTML/JS 写 `style="..."` 或 `el.style.*` 做视觉；显隐用 `.hidden` + `classList`；新样式先加进 `style.css` 并登记到 `docs/ui-design-system.md`。
-- 顶栏导航顺序：发布台 `/` → 频道扩展 `/expand` → 合并记录 `/merged` → 引流配置 `/traffic`。
+- 顶栏导航顺序：发布台 `/` → 频道扩展 `/expand` → 合并记录 `/merged` → 引流配置 `/traffic` → TG搬运 `/tg`。
 - 布局：`/`、`/traffic`、`/expand` 用固定工作台 `.layout`（`.sidebar` + `.resizer` + `.detail`）；`/merged` 用文档流 `body.page` + `.page-main.wide` + `.merged-grid`。
 - 自查：`grep -n "<style\|style=" qq_feed/static/*.html qq_feed/static/*.js` 应无输出。
 
@@ -51,6 +52,7 @@ F:\Projects\qq_crawl_and_poster\
   out\relay_<中转群号>\records\  中转群抓取结果
   vendor\snowcat\qqportable\   便携 QQ + NapCat（改这里，不动 Program Files）
   qq_feed\                     发布台（web/planner/publisher/expand/merged/violation…）
+  tg_feed\                     Telegram 搬运/审核/发布/归因（独立 SQLite data/tg_feed.db）
   data\                        qq_feed.db、auth/、fingerprints/、proxies.json、media/、sources.json
   docs\                        PRD、ui-design-system.md、claude-changelog.md
   tests\                       单测（python -m unittest discover -s tests）
@@ -273,6 +275,7 @@ python -m unittest discover -s tests
 - **代理**：Clash Verge 多监听 17891–17894 + `qq-out-*` fallback 组；`proxy_pool.ensure()` 与 web `_heal_proxy()` 自动拉起/热重载；代理不可用 fail-closed 不回退直连。当前有效节点：217=日本anytls07、337=瑞士01、142/309=日本-hy2（换订阅需同步更新）。
 - **⚠ 运行状态（2026-12-23 16:54 用户要求）**：频道扩展全部停止——`expand_enabled=0`、`expand_paused=1`、`expand_schedule.enabled=false`、已清空全部 scheduled 任务；恢复时在 `/expand` 打开扩展并点「一键排期」。主频道发布台与合并排期不受影响。
 - **合并记录**：署名 309；投递号 337/142（各 6 条/天）；`/api/merged/stage_batch` 批量准备；压缩阈值 1400KB；本地回显校验；`/merged` 顶栏「扫码登录」弹窗（WebUI 二维码，2s 轮询）。
+- **TG 搬运（2026-12-24 起，`tg_feed/`）**：页面 `/tg`；Telethon 采集（`collector_tg.py login/collect`，相册合并+内容哈希去重+媒体压缩）、Bot API 发布（`publisher_tg.py`，10 图分组、失败重试）、定时线程 `scheduler.py`（每 30s 发布到期排期，每日上限 `tg.publish.max_per_day=40`）、Bot `/start` 归因与 `/stats`（`bot.py`）、站点回调 `POST /api/tg/track {tok, kind: click|register|pay}`（`tg.track.api_key` 非空时校验 `X-TG-Key`）。配置在 `config.yaml` 的 `tg:` 段，数据在 `data/tg_feed.db`，说明见 `README_TG.md`。
 
 ---
 
@@ -330,7 +333,8 @@ python -m unittest discover -s tests
 ## 13. 参考文档
 
 - 历史变更流水：`docs/claude-changelog.md`
-- PRD：`docs/merged-workflow-prd.md`、`docs/merged-delivery-history-prd.md`、`docs/publish-console-prd.md`、`docs/source-pull-prd.md`、`docs/channel-posting-ramp-prd.md`、`docs/channel-expansion-prd.md`
+- PRD：`docs/merged-workflow-prd.md`、`docs/merged-delivery-history-prd.md`、`docs/publish-console-prd.md`、`docs/source-pull-prd.md`、`docs/channel-posting-ramp-prd.md`、`docs/channel-expansion-prd.md`、`docs/tg-repost-growth-prd.md`
+- TG 搬运 MVP：`README_TG.md`
 - UI：`docs/ui-design-system.md`
 - 备份约定：改代码/DB 前先 `.bak_<主题>`；数据库备份在 `data/qq_feed.db.bak_*`；回滚直接覆盖对应文件并重启服务。
 

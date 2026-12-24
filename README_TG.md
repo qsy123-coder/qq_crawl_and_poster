@@ -1,0 +1,50 @@
+# tg_feed：Telegram 二次元内容搬运 / 审核 / 发布 MVP
+
+> 配置在 `config.yaml` 的 `tg:` 段；审核台地址 `http://127.0.0.1:8788/tg`（与发布台同服务，已加入顶栏「TG搬运」）。
+
+## 已实现
+
+- 采集：`tg_feed/collector_tg.py`（Telethon / MTProto，多源频道、相册合并、media 下载压缩、跨源内容哈希去重、禁用关键词过滤）
+- 入库：`tg_feed/store.py`（SQLite `data/tg_feed.db`：`tg_sources / tg_posts / tg_channels / tg_clicks / tg_runs / tg_settings`）
+- 审核台：`/tg`（待审 / 已通过 / 排期 / 已发布 / 失败 / 已跳过 / 全部；改文案、标签、排期、通过、跳过、立即发布）
+- 发布：`tg_feed/publisher_tg.py`（Bot API `sendPhoto/sendVideo/sendMediaGroup`，单条最多 10 图分组，失败自动重试，文案自动追加签名、广告、`?start=` 网站链接）
+- 定时发布：`tg_feed/scheduler.py` 挂在发布台进程里，每 30s 发布到期排期；每日上限 `tg.publish.max_per_day`（默认 40）
+- 归因：`tg_feed/tracker.py` + `tg_feed/bot.py`（`/start <token>` 记点击，`/stats` 看点击/注册/付费）；站点侧回调 `POST /api/tg/track {tok, kind: click|register|pay, user_id?}`（配置 `tg.track.api_key` 后需带 `X-TG-Key` 头）
+- 测试：`tests/test_tg_feed.py`（22 项，全部通过）
+
+## 上线前配置（config.yaml → tg）
+
+1. `api.api_id` / `api.api_hash`：https://my.telegram.org 申请；`api.proxy` 填 `socks5://127.0.0.1:17891` 之类。
+2. `channel.id`：目标频道 `-100...` 或 `@username`；`channel.bot_token`：BotFather 申请的 bot token（必须把 bot 设为频道管理员）。
+3. `channel.website_url`：AI 酒馆地址，发布时自动加 `?start=ch_main_main_<帖子id>`。
+4. `channel.signature` / `channel.ad_text`：每条末尾固定签名和广告文案。
+5. `sources`：`[{channel: "@source_channel", name: "源频道", enabled: true}]`，或在 `/tg` 页面直接添加。
+
+## 命令
+
+```bat
+:: 首次登录（手机号 + 验证码，不走扫码；登录后保存 data/tg/main.session）
+python -m tg_feed.collector_tg login
+
+:: 采集
+python -m tg_feed.collector_tg collect --limit 50
+python -m tg_feed.collector_tg collect --source @xxx --limit 20
+
+:: 发布
+python -m tg_feed.publisher_tg --due --dry-run
+python -m tg_feed.publisher_tg --due
+python -m tg_feed.publisher_tg --id 12
+
+:: 讨论群 / 私聊 Bot（/start 归因、/stats）
+python -m tg_feed.bot
+
+:: 单测
+python -m unittest tests.test_tg_feed -v
+```
+
+## 备注
+
+- 站点侧转化回传：`POST http://<host>:8788/api/tg/track`，body `{"tok":"ch_main_main_12","kind":"register","user_id":"u123"}`；如配置了 `tg.track.api_key` 加请求头 `X-TG-Key: <key>`。
+- 定时发布线程随发布台启动；未配置 `channel.id/username` 或 `bot_token` 时自动跳过。
+- 目前发布走 Bot API，不需要 userbot 发帖；采集用的接码注册号只需保持 session 有效。
+- 同一时间只允许一个采集任务；`/tg` 页面 4s 轮询运行状态。

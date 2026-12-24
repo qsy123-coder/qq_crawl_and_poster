@@ -1,0 +1,413 @@
+# -*- coding: utf-8 -*-
+"""tg_feed 单测：去重入库、媒体处理、文案/追踪、发布器、Bot、采集分组。"""
+from __future__ import annotations
+
+import shutil
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+from PIL import Image
+
+from tg_feed import bot as tg_bot
+from tg_feed import collector_tg
+from tg_feed import config as tgcfg
+from tg_feed import processor, publisher_tg, scheduler as tg_sched, tracker, web as tg_web
+from tg_feed.store import TgStore
+
+
+def _cfg(tmp: Path) -> dict:
+    return {
+        "db": str(tmp / "tg_feed.db"),
+        "media_dir": str(tmp / "media"),
+        "channel": {
+            "id": "-1001234567890", "username": "my_channel", "bot_token": "TEST",
+            "website_url": "https://ai.example.com/", "signature": "频道签名",
+            "ad_text": "广告：AI 酒馆",
+        },
+        "publish": {"retry_max": 2, "retry_delay_minutes": 5, "interval_seconds": 0},
+        "track": {"prefix": "ch_main"},
+        "bot": {"welcome_text": "欢迎", "admin_ids": ["42"]},
+    }
+
+
+class TgBase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="tgfeed_"))
+        self.cfg = _cfg(self.tmp)
+        self.store = TgStore(self.tmp / "tg_feed.db")
+
+    def tearDown(self):
+        self.store.close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+class TestStore(TgBase):
+    def test_dedupe_and_counts(self):
+        base = {"source_channel": "@src", "source_msg_id": 1, "content_hash": "h1",
+                "caption": "one", "local_media": ["a.jpg"]}
+        pid, st = self.store.add_post(base)
+        self.assertEqual(st, "inserted")
+        pid2, st2 = self.store.add_post(dict(base))
+        self.assertEqual((pid2, st2), (pid, "duplicate_source"))
+        # 不同 source/msg 但内容哈希相同 -> 跨源去重
+        pid3, st3 = self.store.add_post(dict(base, source_channel="@other", source_msg_id=9))
+        self.assertEqual((pid3, st3), (pid, "duplicate_hash"))
+        self.assertEqual(self.store.counts()["pending"], 1)
+
+    def test_review_workflow(self):
+        pid, _ = self.store.add_post({"source_channel": "@src", "source_msg_id": 2,
+                                      "content_hash": "h2", "caption": "two"})
+        self.assertTrue(self.store.approve(pid))
+        self.assertEqual(self.store.get(pid)["status"], "approved")
+        when = "2026-01-01 00:00:00"
+        self.assertTrue(self.store.schedule(pid, when))
+        due = self.store.due("2026-01-02 00:00:00")
+        self.assertEqual([p["id"] for p in due], [pid])
+        self.assertTrue(self.store.reject(pid))
+        self.assertEqual(self.store.get(pid)["status"], "rejected")
+        self.assertTrue(self.store.reset(pid))
+        p = self.store.get(pid)
+        self.assertEqual(p["status"], "pending")
+        self.assertIsNone(p["scheduled_at"])
+
+    def test_failed_retry_and_final(self):
+        pid, _ = self.store.add_post({"source_channel": "@src", "source_msg_id": 3,
+                                      "content_hash": "h3", "caption": "x",
+                                      "status": "scheduled", "scheduled_at": "2026-01-01 00:00:00"})
+        self.store.mark_failed(pid, "boom", retry=True, retry_minutes=5)
+        p = self.store.get(pid)
+        self.assertEqual(p["status"], "scheduled")
+        self.assertEqual(p["attempts"], 1)
+        self.assertGreater(p["scheduled_at"], "2026-01-01 00:00:00")
+        self.store.mark_failed(pid, "boom2", retry=False)
+        self.assertEqual(self.store.get(pid)["status"], "failed")
+
+
+class TestProcessor(TgBase):
+    def test_hash_and_caption_clean(self):
+        self.assertEqual(processor.content_hash(" a ", ["x", "y"]),
+                         processor.content_hash("a", ["x", "y"]))
+        self.assertNotEqual(processor.content_hash("a", ["x", "y"]),
+                            processor.content_hash("a", ["y", "x"]))
+        raw = "标题  https://t.me/other/1  加入频道 每日更新资源\n第二行"
+        clean = processor.clean_caption(raw)
+        self.assertNotIn("https://", clean)
+        self.assertNotIn("加入频道", clean)
+        self.assertIn("标题", clean)
+        self.assertIn("第二行", clean)
+
+    def test_banned_keywords(self):
+        self.assertTrue(processor.check_banned("some loli content"))
+        self.assertTrue(processor.check_banned("真人照片"))
+        self.assertEqual(processor.check_banned("二次元美少女 cosplay"), "")
+
+    def test_prepare_media_compress_and_thumb(self):
+        src = self.tmp / "big.png"
+        Image.new("RGB", (3200, 2000), (120, 80, 200)).save(src)
+        local, meta, hashes = processor.prepare_media([src], self.tmp / "media", "src/1",
+                                                      max_side=800, quality=80)
+        self.assertEqual(len(local), 1)
+        self.assertEqual(meta[0]["kind"], "photo")
+        self.assertLessEqual(max(meta[0]["width"], meta[0]["height"]), 800)
+        self.assertTrue((self.tmp / "media" / meta[0]["thumb"]).is_file())
+        self.assertEqual(len(hashes), 1)
+
+    def test_build_caption_adds_signature_ad_and_start_link(self):
+        cap = processor.build_caption(self.cfg, {"id": 7, "caption": "正文"}, tok="ch_main_main_7")
+        self.assertIn("正文", cap)
+        self.assertIn("频道签名", cap)
+        self.assertIn("AI 酒馆", cap)
+        self.assertIn("https://ai.example.com/?start=ch_main_main_7", cap)
+        self.assertLessEqual(len(cap), 1024)
+
+
+class TestTracker(TgBase):
+    def test_token_link_and_stats(self):
+        tok = tracker.make_token(self.cfg, 12)
+        self.assertEqual(tok, "ch_main_main_12")
+        self.assertEqual(tracker.parse_token(tok), ("ch_main", "main", 12))
+        self.assertEqual(tracker.build_link("https://a.com/x?b=1", tok),
+                         "https://a.com/x?b=1&start=ch_main_main_12")
+        self.assertEqual(tracker.parse_start_payload("/start ch_main_main_12"), "ch_main_main_12")
+        self.assertEqual(tracker.parse_start_payload("/start@mybot abc"), "abc")
+        self.assertEqual(tracker.parse_start_payload("/start"), "")
+        tracker.record_event(self.store, tok, user_id="1", kind="click")
+        tracker.record_event(self.store, tok, user_id="1", kind="click")
+        tracker.record_event(self.store, tok, user_id="1", kind="register")
+        s = tracker.stats(self.store)
+        self.assertEqual(s["clicks"], 2)
+        self.assertEqual(s["registers"], 1)
+        self.assertEqual(s["click_to_register_pct"], 50.0)
+        self.assertEqual(s["by_post"][0]["post_id"], 12)
+
+
+class TestPublisher(TgBase):
+    def _make_post(self, n_media=2, status="approved"):
+        media_dir = self.tmp / "media" / "src" / "1"
+        media_dir.mkdir(parents=True, exist_ok=True)
+        rels, metas = [], []
+        for i in range(n_media):
+            p = media_dir / f"{i:02d}.jpg"
+            Image.new("RGB", (64, 64), (i * 20, 30, 60)).save(p)
+            rel = p.relative_to(self.tmp / "media").as_posix()
+            rels.append(rel)
+            metas.append({"kind": "photo", "file": rel, "thumb": rel})
+        pid, _ = self.store.add_post({
+            "source_channel": "@src", "source_msg_id": 100 + n_media,
+            "content_hash": f"pub{n_media}", "caption": "测试正文",
+            "media": metas, "local_media": rels, "status": status,
+        })
+        return pid
+
+    def test_dry_run_does_not_mutate(self):
+        pid = self._make_post(2)
+        r = publisher_tg.publish_post(self.cfg, self.store, pid, dry_run=True)
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["preview"]["media_count"], 2)
+        self.assertIn("start=ch_main_main_", r["preview"]["caption"])
+        self.assertEqual(self.store.get(pid)["status"], "approved")
+
+    def test_publish_album_with_fake_sender(self):
+        pid = self._make_post(2)
+        calls = []
+
+        def sender(method, params, files=None):
+            calls.append((method, params, files))
+            return [{"message_id": 501}, {"message_id": 502}]
+
+        r = publisher_tg.publish_post(self.cfg, self.store, pid, sender=sender)
+        self.assertTrue(r["ok"])
+        self.assertEqual(calls[0][0], "sendMediaGroup")
+        self.assertEqual(calls[0][1]["chat_id"], "-1001234567890")
+        self.assertEqual(len(calls[0][2]), 2)
+        self.assertIn("caption", calls[0][1]["media"])
+        p = self.store.get(pid)
+        self.assertEqual(p["status"], "published")
+        self.assertEqual(p["published_msg_id"], "501,502")
+
+    def test_publish_single_and_failure_retry(self):
+        pid = self._make_post(1)
+        calls = []
+
+        def sender_ok(method, params, files=None):
+            calls.append(method)
+            return {"message_id": 777}
+
+        r = publisher_tg.publish_post(self.cfg, self.store, pid, sender=sender_ok)
+        self.assertTrue(r["ok"])
+        self.assertEqual(calls, ["sendPhoto"])
+
+        pid2 = self._make_post(1, status="approved")
+        pid2, _ = self.store.add_post({
+            "source_channel": "@src", "source_msg_id": 999, "content_hash": "pubfail",
+            "caption": "fail", "local_media": ["src/1/00.jpg"], "status": "approved",
+        })
+        def sender_bad(method, params, files=None):
+            raise publisher_tg.TgAPIError("boom")
+        r = publisher_tg.publish_post(self.cfg, self.store, pid2, sender=sender_bad)
+        self.assertFalse(r["ok"])
+        self.assertEqual(self.store.get(pid2)["status"], "scheduled")
+        self.assertEqual(self.store.get(pid2)["attempts"], 1)
+
+    def test_publish_due(self):
+        pid = self._make_post(1, status="approved")
+        self.store.schedule(pid, "2026-01-01 00:00:00")
+        r = publisher_tg.publish_due(self.cfg, self.store, now="2026-01-02 00:00:00", dry_run=True)
+        self.assertEqual(r["count"], 1)
+        self.assertEqual(self.store.get(pid)["status"], "scheduled")
+
+
+class TestBot(TgBase):
+    def test_start_records_click_and_keyboard(self):
+        sent = []
+
+        class FakeBot:
+            def call(self, method, params, files=None):
+                sent.append((method, params))
+                return {"message_id": 1}
+
+        r = tg_bot.handle_start(self.cfg, self.store, "88", "/start ch_main_main_5",
+                                bot=FakeBot())
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["tok"], "ch_main_main_5")
+        self.assertEqual(tracker.stats(self.store)["clicks"], 1)
+        kb = sent[0][1]["reply_markup"]["inline_keyboard"]
+        self.assertIn("start=ch_main_main_5", kb[0][0]["url"])
+
+    def test_stats_admin_only(self):
+        class FakeBot:
+            def call(self, method, params, files=None):
+                return {}
+
+        r = tg_bot.handle_update(self.cfg, self.store, {"message": {
+            "text": "/stats", "from": {"id": 42}, "chat": {"id": 42}}}, bot=FakeBot())
+        self.assertTrue(r["ok"])
+        r2 = tg_bot.handle_update(self.cfg, self.store, {"message": {
+            "text": "/stats", "from": {"id": 99}, "chat": {"id": 99}}}, bot=FakeBot())
+        self.assertFalse(r2["ok"])
+
+
+class TestCollectorHelpers(unittest.TestCase):
+    def test_normalize_channel(self):
+        self.assertEqual(collector_tg.normalize_channel("@abc"), "@abc")
+        self.assertEqual(collector_tg.normalize_channel("https://t.me/abc"), "@abc")
+        self.assertEqual(collector_tg.normalize_channel("t.me/s/abc"), "@abc")
+        self.assertEqual(collector_tg.normalize_channel("-100123"), "-100123")
+        self.assertEqual(collector_tg.normalize_channel("  "), "")
+
+    def test_group_messages_albums(self):
+        msgs = [
+            SimpleNamespace(id=5, grouped_id=77),
+            SimpleNamespace(id=4, grouped_id=77),
+            SimpleNamespace(id=3, grouped_id=None),
+            SimpleNamespace(id=8, grouped_id=None),
+        ]
+        groups = collector_tg.group_messages(msgs)
+        self.assertEqual([[m.id for m in g] for g in groups], [[3], [4, 5], [8]])
+
+
+class TestWebJson(TgBase):
+    def test_post_json(self):
+        pid, _ = self.store.add_post({
+            "source_channel": "@src", "source_msg_id": 1, "content_hash": "w1",
+            "caption": "cap", "media": [{"kind": "photo", "file": "src/1/00.jpg",
+                                         "thumb": "src/1/thumbs/00.jpg"}],
+            "raw": {"source_url": "https://t.me/src/1"},
+        })
+        p = self.store.get(pid)
+        app = SimpleNamespace(cfg=self.cfg)
+        j = tg_web.post_json(app, p)
+        self.assertEqual(j["media_count"], 1)
+        self.assertIn("/api/tg/media/", j["thumb_url"])
+        self.assertEqual(j["start_token"], f"ch_main_main_{pid}")
+
+
+class TestCollectorPipeline(TgBase):
+    def test_collect_album_dedupe_and_min_id(self):
+        import asyncio
+
+        class FakeMsg:
+            def __init__(self, mid, gid, text, media=True):
+                self.id = mid
+                self.grouped_id = gid
+                self.message = text
+                self.media = object() if media else None
+                self.date = datetime(2026, 1, 1, 12, 0, 0)
+
+        class FakeClient:
+            def __init__(self):
+                self.msgs = [FakeMsg(10, 55, "第一行"), FakeMsg(11, 55, "第一行"),
+                             FakeMsg(12, None, "第二张")]
+                self.calls = []
+
+            async def get_entity(self, spec):
+                return SimpleNamespace(username="demo_src", title="Demo", id=12345)
+
+            async def iter_messages(self, entity, limit=0, min_id=0):
+                for m in self.msgs:
+                    if m.id > min_id:
+                        yield m
+
+            async def download_media(self, m, file=""):
+                out = Path(file + ".jpg")
+                Image.new("RGB", (40, 40), (10, 20, 30)).save(out)
+                return str(out)
+
+        fc = FakeClient()
+        r = asyncio.run(collector_tg._collect_one(self.cfg, self.store, fc, "@demo_src", 20))
+        self.assertEqual(r["scanned"], 3)
+        self.assertEqual(r["groups"], 2)
+        self.assertEqual(r["inserted"], 2)      # 相册合并为一条 + 单图一条
+        self.assertEqual(self.store.counts()["pending"], 2)
+        p1 = self.store.list_posts("pending")[-1]
+        self.assertEqual(len(p1["local_media"]), 2)
+        self.assertEqual(p1["source_msg_id"], 10)
+        # 第二次采集：min_id 已推进到 12，无新增
+        r2 = asyncio.run(collector_tg._collect_one(self.cfg, self.store, fc, "@demo_src", 20))
+        self.assertEqual(r2["scanned"], 0)
+        self.assertEqual(r2["inserted"], 0)
+
+
+class TestScheduler(TgBase):
+    def _due_posts(self, n=3):
+        media_dir = self.tmp / "media" / "src" / "s"
+        media_dir.mkdir(parents=True, exist_ok=True)
+        img = media_dir / "00.jpg"
+        Image.new("RGB", (32, 32), (1, 2, 3)).save(img)
+        rel = img.relative_to(self.tmp / "media").as_posix()
+        ids = []
+        for i in range(n):
+            pid, _ = self.store.add_post({
+                "source_channel": "@s", "source_msg_id": 200 + i,
+                "content_hash": f"sched{i}", "caption": f"p{i}",
+                "local_media": [rel], "status": "approved",
+            })
+            self.store.schedule(pid, "2026-01-01 00:00:00")
+            ids.append(pid)
+        return ids
+
+    def test_tick_respects_daily_limit(self):
+        app = SimpleNamespace(cfg=dict(self.cfg, publish={"retry_max": 2, "max_per_run": 5,
+                                                          "max_per_day": 2, "interval_seconds": 0}))
+        self._due_posts(3)
+        calls = []
+        def sender(method, params, files=None):
+            calls.append(method)
+            return {"message_id": 900 + len(calls)}
+        r = tg_sched.tick(app, now="2026-01-02 00:00:00", sender=sender)
+        self.assertEqual(r["count"], 2)
+        self.assertEqual(r["published_today"], 2)
+        self.assertEqual(tg_sched.published_today(self.store, "2026-01-02"), 0)  # published_at 是当前时间
+        self.assertEqual(self.store.counts()["published"], 2)
+        self.assertEqual(self.store.counts()["scheduled"], 1)
+
+    def test_tick_skips_without_channel_or_token(self):
+        app = SimpleNamespace(cfg=dict(self.cfg, channel={"id": "", "username": ""}))
+        self.assertEqual(tg_sched.tick(app)["skipped"], "no_channel")
+        app2 = SimpleNamespace(cfg=dict(self.cfg, channel={"id": "-100", "bot_token": ""}))
+        self.assertEqual(tg_sched.tick(app2)["skipped"], "no_token")
+
+
+class TestTrackApi(TgBase):
+    def _handler(self, headers=None):
+        class H:
+            def __init__(self):
+                self.sent = None
+                self.headers = headers or {}
+            def _send(self, code, body, ctype="application/json", **kw):
+                self.sent = (code, body)
+            def _err(self, code, msg):
+                self.sent = (code, {"ok": False, "error": msg})
+        return H()
+
+    def test_track_register_and_pay(self):
+        cfg = {"tg": dict(self.cfg, track={"prefix": "ch_main", "api_key": ""})}
+        app = SimpleNamespace(cfg=cfg)
+        h = self._handler()
+        ok = tg_web.route_post(h, app, "/api/tg/track",
+                               {"tok": "ch_main_main_3", "kind": "register", "user_id": "u1"})
+        self.assertTrue(ok)
+        self.assertEqual(h.sent[0], 200)
+        st = tracker.stats(self.store)
+        self.assertEqual(st["registers"], 1)
+        h2 = self._handler()
+        tg_web.route_post(h2, app, "/api/tg/track", {"tok": "x", "kind": "bad"})
+        self.assertEqual(h2.sent[0], 400)
+
+    def test_track_api_key(self):
+        cfg = {"tg": dict(self.cfg, track={"prefix": "ch_main", "api_key": "sekret"})}
+        app = SimpleNamespace(cfg=cfg)
+        h = self._handler()
+        tg_web.route_post(h, app, "/api/tg/track", {"tok": "ch_main_main_1", "kind": "click"})
+        self.assertEqual(h.sent[0], 401)
+        h2 = self._handler({"X-TG-Key": "sekret"})
+        tg_web.route_post(h2, app, "/api/tg/track", {"tok": "ch_main_main_1", "kind": "click"})
+        self.assertEqual(h2.sent[0], 200)
+        self.assertEqual(tracker.stats(self.store)["clicks"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

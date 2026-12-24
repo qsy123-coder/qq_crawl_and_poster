@@ -38,6 +38,8 @@ from .store import Store, now_str
 from . import merged_web
 from . import expand as expandmod
 from . import expand_web
+from tg_feed import web as tgweb
+from tg_feed import scheduler as tgsched
 from . import violation as violmod
 
 log = logging.getLogger("qq_feed.web")
@@ -310,6 +312,10 @@ class App:
             violmod.start(self)
         except Exception:
             log.exception("违规巡检启动失败")
+        try:
+            tgsched.start(self)
+        except Exception:
+            log.exception("TG 定时发布启动失败")
 
     # ---------- 基础 ----------
     def reload_accounts(self) -> None:
@@ -1561,11 +1567,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._static("traffic.html")
         if path in ("/expand", "/expand.html"):
             return self._static("expand.html")
-        if path in ("/app.js", "/style.css", "/merged.js", "/traffic.js", "/expand.js"):
+        if path in ("/tg", "/tg.html"):
+            return self._static("tg.html")
+        if path in ("/app.js", "/style.css", "/merged.js", "/traffic.js", "/expand.js", "/tg.js"):
             return self._static(path.lstrip("/"))
         if merged_web.route_get(self, self.app, path, qs):
             return
         if expand_web.route_get(self, self.app, path, qs):
+            return
+        if tgweb.route_get(self, self.app, path, qs):
             return
         if path == "/favicon.ico":
             return self._send(204, b"", "text/plain")
@@ -1617,6 +1627,8 @@ class Handler(BaseHTTPRequestHandler):
         if merged_web.route_post(self, self.app, path, body):
             return
         if expand_web.route_post(self, self.app, path, body):
+            return
+        if tgweb.route_post(self, self.app, path, body):
             return
         if path == "/api/crawl":
             started = self.app.crawl_async()

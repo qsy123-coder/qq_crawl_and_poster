@@ -1,0 +1,289 @@
+# -*- coding: utf-8 -*-
+"""Telegram Bot API 发布器：把已通过/到期帖子发到目标频道。
+
+用法：
+  python -m tg_feed.publisher_tg --id 12 --dry-run
+  python -m tg_feed.publisher_tg --id 12
+  python -m tg_feed.publisher_tg --due
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import mimetypes
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from pathlib import Path
+
+from . import config as tgcfg
+from . import processor, tracker
+from .store import TgStore, now_str
+
+log = logging.getLogger("tg_feed.publisher")
+
+
+class TgAPIError(RuntimeError):
+    def __init__(self, message: str, code: int = 0, retry_after: int = 0):
+        super().__init__(message)
+        self.code = code
+        self.retry_after = retry_after
+
+
+def _multipart(fields: dict, files: dict) -> tuple[bytes, str]:
+    boundary = "----tgboundary" + uuid.uuid4().hex
+    out = bytearray()
+    for k, v in (fields or {}).items():
+        if v is None:
+            continue
+        out += f"--{boundary}\r\n".encode()
+        out += f'Content-Disposition: form-data; name="{k}"\r\n\r\n'.encode()
+        out += str(v).encode("utf-8") + b"\r\n"
+    for k, (filename, data, ctype) in (files or {}).items():
+        out += f"--{boundary}\r\n".encode()
+        out += (f'Content-Disposition: form-data; name="{k}"; filename="{filename}"\r\n'
+                f"Content-Type: {ctype}\r\n\r\n").encode("utf-8")
+        out += data + b"\r\n"
+    out += f"--{boundary}--\r\n".encode()
+    return bytes(out), f"multipart/form-data; boundary={boundary}"
+
+
+class BotClient:
+    def __init__(self, token: str, api_base: str = "https://api.telegram.org",
+                 proxy: str = "", timeout: int = 60):
+        self.token = token
+        self.api_base = api_base.rstrip("/")
+        self.proxy = proxy
+        self.timeout = timeout
+
+    def _opener(self):
+        if self.proxy and self.proxy.lower().startswith(("http://", "https://")):
+            return urllib.request.build_opener(
+                urllib.request.ProxyHandler({"http": self.proxy, "https": self.proxy}))
+        return urllib.request.build_opener()
+
+    def call(self, method: str, params: dict | None = None,
+             files: dict | None = None) -> object:
+        if not self.token:
+            raise TgAPIError("tg.channel.bot_token 未配置")
+        url = f"{self.api_base}/bot{self.token}/{method}"
+        fields = dict(params or {})
+        if files:
+            body, ctype = _multipart(fields, files)
+        else:
+            body = urllib.parse.urlencode(
+                {k: (json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v)
+                 for k, v in fields.items() if v is not None}).encode("utf-8")
+            ctype = "application/x-www-form-urlencoded"
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": ctype})
+        try:
+            with self._opener().open(req, timeout=self.timeout) as resp:
+                raw = resp.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode("utf-8", "replace")
+            try:
+                j = json.loads(raw)
+                desc = j.get("description") or raw[:300]
+                params_ = j.get("parameters") or {}
+                raise TgAPIError(desc, j.get("error_code", e.code),
+                                 int(params_.get("retry_after") or 0)) from e
+            except TgAPIError:
+                raise
+            except Exception:
+                raise TgAPIError(f"HTTP {e.code}: {raw[:300]}", e.code) from e
+        except urllib.error.URLError as e:
+            raise TgAPIError(f"网络错误: {e.reason}") from e
+        try:
+            j = json.loads(raw)
+        except ValueError as e:
+            raise TgAPIError(f"Bot API 返回非 JSON: {raw[:200]}") from e
+        if not j.get("ok"):
+            params_ = j.get("parameters") or {}
+            raise TgAPIError(j.get("description") or "Bot API error",
+                             int(j.get("error_code") or 0),
+                             int(params_.get("retry_after") or 0))
+        return j.get("result")
+
+
+def _client_for(cfg: dict) -> BotClient:
+    tg = tgcfg.tg_cfg(cfg)
+    ch = tg.get("channel") or {}
+    api = tg.get("api") or {}
+    return BotClient(str(ch.get("bot_token") or ""),
+                     str(ch.get("bot_api_base") or "https://api.telegram.org"),
+                     str(api.get("proxy") or ""))
+
+
+def _chat_id(cfg: dict) -> str:
+    ch = (tgcfg.tg_cfg(cfg).get("channel") or {})
+    cid = str(ch.get("id") or "").strip()
+    if cid:
+        return cid
+    user = str(ch.get("username") or "").strip().lstrip("@")
+    return f"@{user}" if user else ""
+
+
+def _media_path(tg: dict, rel: str) -> Path:
+    root = tgcfg.resolve_path(tg.get("media_dir"), "data/tg/media")
+    p = Path(rel)
+    return p if p.is_absolute() else (root / p)
+
+
+def _media_item(path: Path) -> tuple[str, str, bytes] | None:
+    if not path.is_file():
+        return None
+    kind = processor.media_kind(path)
+    if kind == "video":
+        mime = mimetypes.guess_type(path.name)[0] or "video/mp4"
+        return ("video", mime, path.read_bytes())
+    ext = processor.sniff_ext(path)
+    if ext in ("jpg", "jpeg", "png", "webp", "gif", "bmp") or kind == "photo":
+        mime = mimetypes.guess_type(path.name)[0] or "image/jpeg"
+        return ("photo", mime, path.read_bytes())
+    return None
+
+
+def _chunks(seq: list, n: int):
+    for i in range(0, len(seq), n):
+        yield seq[i:i + n]
+
+
+def send_post(cfg: dict, store: TgStore, post: dict, dry_run: bool = False,
+              sender=None) -> dict:
+    """发送单条帖子。sender(method, params, files) 可注入用于测试。"""
+    tg = tgcfg.tg_cfg(cfg)
+    chat_id = _chat_id(cfg)
+    tok = tracker.make_token(tg, int(post["id"]))
+    caption = processor.build_caption(cfg, post, tok)
+    items = []
+    for rel in (post.get("local_media") or []):
+        p = _media_path(tg, rel)
+        item = _media_item(p)
+        if item:
+            items.append((p, item))
+    if dry_run:
+        return {"ok": True, "dry_run": True, "preview": {
+            "chat_id": chat_id, "caption": caption, "token": tok,
+            "media_count": len(items), "media": [str(p) for p, _ in items]}}
+    if not chat_id:
+        return {"ok": False, "error": "tg.channel.id / username 未配置"}
+    if not items:
+        return {"ok": False, "error": "没有可发送的本地图片/视频"}
+
+    client = _client_for(cfg) if sender is None else None
+    call = sender or client.call
+    msg_ids: list[int] = []
+
+    def _send_single(path: Path, item):
+        kind, mime, data = item
+        method = "sendVideo" if kind == "video" else "sendPhoto"
+        field = "video" if kind == "video" else "photo"
+        res = call(method, {"chat_id": chat_id, "caption": caption}, {
+            field: (path.name, data, mime)})
+        return int(res.get("message_id") or 0) if isinstance(res, dict) else 0
+
+    def _send_album(chunk, cap):
+        media, files = [], {}
+        for i, (path, (kind, mime, data)) in enumerate(chunk):
+            key = f"file{i}"
+            files[key] = (path.name, data, mime)
+            ent = {"type": "photo" if kind == "photo" else "video", "media": f"attach://{key}"}
+            if i == 0 and cap:
+                ent["caption"] = cap
+            media.append(ent)
+        res = call("sendMediaGroup", {"chat_id": chat_id,
+                                      "media": json.dumps(media, ensure_ascii=False)}, files)
+        return [int(x.get("message_id") or 0) for x in (res or []) if isinstance(x, dict)]
+
+    try:
+        chunks = list(_chunks(items, 10))
+        if len(items) == 1:
+            msg_ids.append(_send_single(*items[0]))
+        else:
+            for ci, chunk in enumerate(chunks):
+                msg_ids.extend(_send_album(chunk, caption if ci == 0 else ""))
+    except TgAPIError as e:
+        return {"ok": False, "error": str(e), "retry_after": e.retry_after}
+    msg_ids = [x for x in msg_ids if x]
+    return {"ok": True, "msg_ids": msg_ids, "caption": caption, "token": tok}
+
+
+def publish_post(cfg: dict, store: TgStore, post_id: int, dry_run: bool = False,
+                 sender=None) -> dict:
+    tg = tgcfg.tg_cfg(cfg)
+    pub = tg.get("publish") or {}
+    p = store.get(int(post_id))
+    if not p:
+        return {"ok": False, "error": "帖子不存在"}
+    if p.get("status") == "published" and not dry_run:
+        return {"ok": True, "already": True, "msg_ids": [p.get("published_msg_id") or ""]}
+    if p.get("status") == "rejected":
+        return {"ok": False, "error": "已跳过的帖子不能发布"}
+    if dry_run:
+        r = send_post(cfg, store, p, dry_run=True)
+        r["post_id"] = p["id"]
+        return r
+    store.update(p["id"], status="publishing", last_error="")
+    r = send_post(cfg, store, p, sender=sender)
+    if r.get("ok"):
+        ids = ",".join(str(x) for x in (r.get("msg_ids") or []))
+        store.mark_published(p["id"], ids)
+        store.log_run("publish", True, f"post={p['id']} msg_ids={ids}")
+        return {"ok": True, "post_id": p["id"], "msg_ids": r.get("msg_ids") or []}
+    attempts = int(p.get("attempts") or 0) + 1
+    retry_max = int(pub.get("retry_max", 3))
+    delay = max(1, int(pub.get("retry_delay_minutes", 10)))
+    store.mark_failed(p["id"], r.get("error") or "发布失败",
+                      retry=attempts < retry_max, retry_minutes=delay)
+    store.log_run("publish", False, f"post={p['id']} {r.get('error')}")
+    return {"ok": False, "post_id": p["id"], "error": r.get("error"), "attempts": attempts}
+
+
+def publish_due(cfg: dict, store: TgStore, limit: int | None = None,
+                dry_run: bool = False, sender=None, now: str | None = None) -> dict:
+    tg = tgcfg.tg_cfg(cfg)
+    pub = tg.get("publish") or {}
+    lim = int(limit or pub.get("max_per_run", 5))
+    due = store.due(now or now_str(), lim)
+    out = []
+    interval = float(pub.get("interval_seconds", 3) or 0)
+    for i, p in enumerate(due):
+        if dry_run:
+            out.append(send_post(cfg, store, p, dry_run=True))
+            continue
+        if i and interval:
+            time.sleep(interval)
+        out.append(publish_post(cfg, store, p["id"], sender=sender))
+    return {"ok": all(x.get("ok") for x in out), "count": len(out), "results": out}
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description="TG 频道发布")
+    ap.add_argument("-c", "--config", default=None)
+    ap.add_argument("--id", type=int, default=0, help="发布指定帖子 id")
+    ap.add_argument("--due", action="store_true", help="发布所有到期排期")
+    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    cfg = tgcfg.load(args.config)
+    store = TgStore(tgcfg.resolve_path(tgcfg.tg_cfg(cfg).get("db"), "data/tg_feed.db"))
+    try:
+        if args.id:
+            r = publish_post(cfg, store, args.id, dry_run=args.dry_run)
+        elif args.due:
+            r = publish_due(cfg, store, args.limit or None, dry_run=args.dry_run)
+        else:
+            ap.error("需要 --id 或 --due")
+            return
+        print(json.dumps(r, ensure_ascii=False, indent=2))
+    finally:
+        store.close()
+
+
+if __name__ == "__main__":
+    main()

@@ -2109,3 +2109,36 @@ select.input { cursor: pointer; }
     animation-iteration-count: 1 !important;
   }
 }
+
+/* ===== TG 搬运审核台 ===== */
+.tg-media-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+  margin: 14px 0;
+}
+.tg-media-tile {
+  display: block;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 1px solid var(--line-soft);
+  border-radius: 18px;
+  background: var(--linen);
+}
+.tg-media-tile img,
+.tg-media-tile video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.tg-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.tg-preview-text {
+  max-height: 220px;
+  overflow-y: auto;
+}
