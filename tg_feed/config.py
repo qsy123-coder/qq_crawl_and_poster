@@ -39,7 +39,8 @@ DEFAULTS: dict[str, Any] = {
         "max_side": 1600,
         "jpeg_quality": 86,
         "max_media_mb": 20,
-        "include_videos": False,   # 默认只搬图片：视频大（几十~几百MB）且 Bot API 单文件上限 50MB
+        "include_videos": False,   # 只搬图片；true 时按 max_video_mb 下载小视频
+        "max_video_mb": 15,        # include_videos=true 时允许下载的最大视频大小
         "interval_minutes": 30,    # 定时采集间隔（0=关闭）
     },
     "publish": {
@@ -48,6 +49,7 @@ DEFAULTS: dict[str, Any] = {
         "max_per_run": 5,
         "max_per_day": 40,     # 每日自动发布上限（0=不限）
         "interval_seconds": 3,
+        "user_fallback": True,     # >45MB 视频/文件用 Telethon 账号直接上传（Bot API 上限 50MB）
         "sfw_cover": "",       # 可选：NSFW 帖统一用安全封面
     },
     "track": {

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import logging
 import mimetypes
@@ -152,6 +153,47 @@ def _chunks(seq: list, n: int):
         yield seq[i:i + n]
 
 
+BOT_UPLOAD_LIMIT_MB = 45  # 留余量，Bot API 云接口上限 50MB
+
+
+async def _send_user_async(cfg: dict, chat_id: str, files: list[Path], text: str,
+                           video_flags: list[bool]) -> list[int]:
+    """用已登录的采集账号（Telethon session）直接上传大文件/视频到频道。"""
+    try:
+        from telethon import TelegramClient
+    except ImportError as e:
+        raise RuntimeError("缺少 telethon，无法使用 user fallback 上传大文件") from e
+    from .collector_tg import _parse_proxy
+    tg = tgcfg.tg_cfg(cfg)
+    api = tg.get("api") or {}
+    api_id = int(api.get("api_id") or 0)
+    api_hash = str(api.get("api_hash") or "")
+    if not api_id or not api_hash:
+        raise RuntimeError("tg.api.api_id/api_hash 未配置")
+    session = str(tgcfg.resolve_path(api.get("session"), "data/tg/main"))
+    client = TelegramClient(session, api_id, api_hash, proxy=_parse_proxy(api.get("proxy") or ""))
+    await client.connect()
+    try:
+        if not await client.is_user_authorized():
+            raise RuntimeError("Telethon session 未登录，无法上传大文件")
+        kwargs = {"caption": text}
+        if len(files) == 1:
+            if video_flags and video_flags[0]:
+                kwargs["supports_streaming"] = True
+            res = await client.send_file(chat_id, str(files[0]), **kwargs)
+        else:
+            res = await client.send_file(chat_id, [str(p) for p in files], **kwargs)
+        items = res if isinstance(res, list) else [res]
+        return [int(getattr(m, "id", 0) or 0) for m in items if getattr(m, "id", None)]
+    finally:
+        await client.disconnect()
+
+
+def _needs_user_upload(paths_items: list, limit_mb: int = BOT_UPLOAD_LIMIT_MB) -> bool:
+    limit = int(limit_mb) * 1024 * 1024
+    return any(p.stat().st_size > limit for p, _ in paths_items if p.is_file())
+
+
 def send_post(cfg: dict, store: TgStore, post: dict, dry_run: bool = False,
               sender=None) -> dict:
     """发送单条帖子。sender(method, params, files) 可注入用于测试。"""
@@ -174,6 +216,17 @@ def send_post(cfg: dict, store: TgStore, post: dict, dry_run: bool = False,
     if not items:
         return {"ok": False, "error": "没有可发送的本地图片/视频"}
 
+    pub_cfg = tg.get("publish") or {}
+    # 大视频/大文件（>45MB）：Bot API 云接口发不了，改用 Telethon 用户账号上传
+    if sender is None and pub_cfg.get("user_fallback", True) and _needs_user_upload(items):
+        try:
+            ids = asyncio.run(_send_user_async(
+                cfg, chat_id, [p for p, _ in items], caption,
+                [it[0] == "video" for _, it in items]))
+            return {"ok": True, "msg_ids": ids, "caption": caption, "token": tok,
+                    "backend": "user"}
+        except Exception as e:
+            return {"ok": False, "error": f"user fallback 上传失败: {e}"}
     client = _client_for(cfg) if sender is None else None
     call = sender or client.call
     msg_ids: list[int] = []
@@ -207,6 +260,18 @@ def send_post(cfg: dict, store: TgStore, post: dict, dry_run: bool = False,
             for ci, chunk in enumerate(chunks):
                 msg_ids.extend(_send_album(chunk, caption if ci == 0 else ""))
     except TgAPIError as e:
+        # Bot API 报文件过大时，自动退回 Telethon 用户上传
+        msg = str(e).lower()
+        if sender is None and pub_cfg.get("user_fallback", True) and any(
+                k in msg for k in ("too big", "too large", "entity too large", "413")):
+            try:
+                ids = asyncio.run(_send_user_async(
+                    cfg, chat_id, [p for p, _ in items], caption,
+                    [it[0] == "video" for _, it in items]))
+                return {"ok": True, "msg_ids": ids, "caption": caption, "token": tok,
+                        "backend": "user"}
+            except Exception as e2:
+                return {"ok": False, "error": f"user fallback 上传失败: {e2}"}
         return {"ok": False, "error": str(e), "retry_after": e.retry_after}
     msg_ids = [x for x in msg_ids if x]
     return {"ok": True, "msg_ids": msg_ids, "caption": caption, "token": tok}

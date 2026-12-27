@@ -36,10 +36,13 @@ def _cfg(tmp: Path) -> dict:
 class TgBase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="tgfeed_"))
+        self._old_secrets = tgcfg.SECRETS_FILE
+        tgcfg.SECRETS_FILE = self.tmp / "no_secrets.yaml"
         self.cfg = _cfg(self.tmp)
         self.store = TgStore(self.tmp / "tg_feed.db")
 
     def tearDown(self):
+        tgcfg.SECRETS_FILE = self._old_secrets
         self.store.close()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
@@ -436,6 +439,63 @@ class TestConfigSecrets(unittest.TestCase):
         r = tg_sched.collect_once(app)
         self.assertFalse(r["ok"])
         self.assertEqual(r["skipped"], "no_api")
+
+
+class TestVideoSupport(TgBase):
+    def test_collect_small_videos_and_skip_large(self):
+        import asyncio
+
+        class FakeMsg:
+            def __init__(self, mid, size=None, photo=False, text="cap"):
+                self.id = mid
+                self.grouped_id = None
+                self.message = text
+                self.date = datetime(2026, 1, 1, 12, 0, 0)
+                if photo:
+                    self.media = SimpleNamespace(photo=object())
+                else:
+                    self.media = SimpleNamespace(document=SimpleNamespace(size=size))
+                self._photo = photo
+                self._size = size
+
+        class FakeClient:
+            def __init__(self):
+                self.msgs = [FakeMsg(10, photo=True), FakeMsg(11, size=32000),
+                             FakeMsg(12, size=13 * 1024 * 1024)]
+                self.calls = []
+
+            async def get_entity(self, spec):
+                return SimpleNamespace(username="demo_src", title="Demo", id=12345)
+
+            async def iter_messages(self, entity, limit=0, min_id=0):
+                for m in self.msgs:
+                    if m.id > min_id:
+                        yield m
+
+            async def download_media(self, m, file=""):
+                if m._photo:
+                    out = Path(file + ".jpg")
+                    Image.new("RGB", (32, 32), (1, 2, 3)).save(out)
+                else:
+                    out = Path(file + ".mp4")
+                    out.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 64)
+                return str(out)
+
+        cfg = dict(self.cfg)
+        cfg["collect"] = {"include_videos": True, "max_video_mb": 1}
+        fc = FakeClient()
+        r = asyncio.run(collector_tg._collect_one(cfg, self.store, fc, "@demo_src", 20))
+        self.assertEqual(r["inserted"], 2)       # 1 张图 + 1 个小视频
+        self.assertEqual(r["video_skipped"], 1)  # 13MB 视频被跳过
+        posts = self.store.list_posts("pending")
+        kinds = sorted(m["kind"] for p in posts for m in p["media"])
+        self.assertEqual(kinds, ["photo", "video"])
+
+    def test_needs_user_upload_threshold(self):
+        f = self.tmp / "v.mp4"
+        f.write_bytes(b"0" * 4096)
+        self.assertTrue(publisher_tg._needs_user_upload([(f, ("video", "video/mp4", b""))], limit_mb=0.001))
+        self.assertFalse(publisher_tg._needs_user_upload([(f, ("video", "video/mp4", b""))], limit_mb=45))
 
 
 if __name__ == "__main__":

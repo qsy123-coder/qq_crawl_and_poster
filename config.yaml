@@ -195,7 +195,8 @@ tg:
     max_side: 1600
     jpeg_quality: 86
     max_media_mb: 20
-    include_videos: false          # 默认只搬图片；频道视频多为 50-500MB，Bot API 上限 50MB
+    include_videos: true           # 采集小视频（受 max_video_mb 限制）
+    max_video_mb: 15               # 只下载 <=15MB 的视频（当前代理慢，大视频先跳过）
     interval_minutes: 30           # 定时采集间隔（0=关闭）
   publish:
     retry_max: 3
@@ -203,6 +204,7 @@ tg:
     max_per_run: 5
     max_per_day: 40                # 每日自动发布上限（0=不限）
     interval_seconds: 3
+    user_fallback: true            # >45MB 视频用 Telethon 账号上传（Bot API 上限 50MB）
   track:
     prefix: ch_main
     api_key: ""                    # 站点回调 /api/tg/track 的 X-TG-Key，留空不校验

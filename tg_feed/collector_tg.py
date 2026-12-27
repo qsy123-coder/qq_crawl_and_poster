@@ -102,6 +102,19 @@ def _is_photo(m) -> bool:
     return type(med).__name__ == "MessageMediaPhoto" or bool(getattr(med, "photo", None))
 
 
+def _media_size(m) -> int:
+    med = getattr(m, "media", None)
+    if not med:
+        return 0
+    doc = getattr(med, "document", None)
+    if doc is not None:
+        try:
+            return int(getattr(doc, "size", 0) or 0)
+        except (TypeError, ValueError):
+            return 0
+    return 0
+
+
 async def _collect_one(cfg: dict, store: TgStore, client, source: str,
                        limit: int, dry_run: bool = False) -> dict:
     tg = tgcfg.tg_cfg(cfg)
@@ -114,7 +127,10 @@ async def _collect_one(cfg: dict, store: TgStore, client, source: str,
     min_id = int(src_row.get("last_msg_id") or 0)
     msgs = [m async for m in client.iter_messages(entity, limit=int(limit), min_id=min_id)]
     groups = group_messages(msgs)
-    include_videos = bool((tg.get("collect") or {}).get("include_videos", False))
+    cset = tg.get("collect") or {}
+    include_videos = bool(cset.get("include_videos", False))
+    max_video_mb = int(cset.get("max_video_mb", 0) or 0)
+    max_video_bytes = max_video_mb * 1024 * 1024 if max_video_mb > 0 else 0
     stats = {"source": spec, "title": title, "scanned": len(msgs), "groups": len(groups),
              "inserted": 0, "dup_source": 0, "dup_hash": 0, "empty": 0,
              "banned": 0, "text_only": 0, "video_skipped": 0, "max_msg_id": min_id}
@@ -131,6 +147,20 @@ async def _collect_one(cfg: dict, store: TgStore, client, source: str,
             if not media_msgs:
                 stats["video_skipped"] += 1
                 continue
+        else:
+            kept = []
+            for m in media_msgs:
+                if _is_photo(m):
+                    kept.append(m)
+                    continue
+                sz = _media_size(m)
+                if max_video_bytes and 0 < sz <= max_video_bytes:
+                    kept.append(m)
+                else:
+                    stats["video_skipped"] += 1
+            if not kept:
+                continue
+            media_msgs = kept
         caption_raw = _msg_caption(grp)
         d0 = getattr(grp[0], "date", None)
         ts0 = 0
@@ -173,7 +203,8 @@ async def _collect_one(cfg: dict, store: TgStore, client, source: str,
                 downloaded, media_dir, sub,
                 max_side=int((tg.get("collect") or {}).get("max_side", 1600)),
                 quality=int((tg.get("collect") or {}).get("jpeg_quality", 86)),
-                max_media_mb=int((tg.get("collect") or {}).get("max_media_mb", 20)))
+                max_media_mb=max(int((tg.get("collect") or {}).get("max_media_mb", 20)),
+                                 max_video_mb if include_videos else 0))
         if not local_media:
             stats["empty"] += 1
             continue
