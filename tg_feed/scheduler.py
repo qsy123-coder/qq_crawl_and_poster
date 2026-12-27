@@ -7,6 +7,7 @@ import threading
 import time
 from datetime import datetime
 
+from . import collector_tg as collector
 from . import config as tgcfg
 from . import publisher_tg as publisher
 from .store import TgStore, now_str
@@ -55,12 +56,40 @@ def tick(app, now: str | None = None, sender=None) -> dict:
         store.close()
 
 
+def collect_once(app) -> dict:
+    """跑一轮启用源频道的增量采集（跳过视频，只收图片）。"""
+    tg = tgcfg.tg_cfg(app.cfg)
+    if not tg.get("enabled", True):
+        return {"ok": False, "skipped": "disabled"}
+    api = tg.get("api") or {}
+    if not (api.get("api_id") and api.get("api_hash")):
+        return {"ok": False, "skipped": "no_api"}
+    store = TgStore(tgcfg.resolve_path(tg.get("db"), "data/tg_feed.db"))
+    try:
+        r = collector.run_collect(app.cfg, store)
+        if r.get("ok") and r.get("results"):
+            ins = sum(int(x.get("inserted") or 0) for x in r["results"])
+            if ins:
+                log.info("TG 定时采集：新增 %s 条待审", ins)
+        elif r.get("error"):
+            log.warning("TG 定时采集失败：%s", r.get("error"))
+        return r
+    finally:
+        store.close()
+
+
 def start(app, interval: int = 30) -> None:
     """挂到 qq_feed.web.App 启动时调用；没有配置 TG 时静默跳过。"""
     def loop():
         time.sleep(15)
+        last_collect = 0.0
         while True:
             try:
+                cint = int((tgcfg.tg_cfg(app.cfg).get("collect") or {}).get("interval_minutes", 30) or 0)
+                now_ts = time.time()
+                if cint > 0 and now_ts - last_collect >= cint * 60:
+                    last_collect = now_ts
+                    collect_once(app)
                 r = tick(app)
                 if r.get("count"):
                     log.info("TG 定时发布：%s 条，今日 %s/%s",

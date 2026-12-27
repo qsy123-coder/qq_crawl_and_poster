@@ -196,6 +196,7 @@ tg:
     jpeg_quality: 86
     max_media_mb: 20
     include_videos: false          # 默认只搬图片；频道视频多为 50-500MB，Bot API 上限 50MB
+    interval_minutes: 30           # 定时采集间隔（0=关闭）
   publish:
     retry_max: 3
     retry_delay_minutes: 10

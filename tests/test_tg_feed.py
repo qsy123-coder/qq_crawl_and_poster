@@ -409,5 +409,34 @@ class TestTrackApi(TgBase):
         self.assertEqual(tracker.stats(self.store)["clicks"], 1)
 
 
+class TestConfigSecrets(unittest.TestCase):
+    def test_secrets_file_overrides_config(self):
+        tmp = Path(tempfile.mkdtemp(prefix="tgsec_"))
+        old = tgcfg.SECRETS_FILE
+        try:
+            sec = tmp / "tg_secrets.yaml"
+            sec.write_text("""tg:
+  channel:
+    bot_token: "SECRET-TOKEN"
+  track:
+    api_key: "k1"
+""", encoding="utf-8")
+            tgcfg.SECRETS_FILE = sec
+            cfg = tgcfg.tg_cfg({"tg": {"channel": {"id": "-1001", "bot_token": ""}, "publish": {"max_per_day": 5}}})
+            self.assertEqual(cfg["channel"]["bot_token"], "SECRET-TOKEN")
+            self.assertEqual(cfg["channel"]["id"], "-1001")
+            self.assertEqual(cfg["track"]["api_key"], "k1")
+            self.assertEqual(cfg["publish"]["max_per_day"], 5)
+        finally:
+            tgcfg.SECRETS_FILE = old
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_collect_once_skips_without_api(self):
+        app = SimpleNamespace(cfg={"tg": {"api": {"api_id": 0, "api_hash": ""}}})
+        r = tg_sched.collect_once(app)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["skipped"], "no_api")
+
+
 if __name__ == "__main__":
     unittest.main()

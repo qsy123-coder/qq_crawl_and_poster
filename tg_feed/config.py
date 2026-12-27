@@ -10,6 +10,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG = ROOT / "config.yaml"
+SECRETS_FILE = ROOT / "data" / "tg_secrets.yaml"
 
 DEFAULTS: dict[str, Any] = {
     "enabled": True,
@@ -39,6 +40,7 @@ DEFAULTS: dict[str, Any] = {
         "jpeg_quality": 86,
         "max_media_mb": 20,
         "include_videos": False,   # 默认只搬图片：视频大（几十~几百MB）且 Bot API 单文件上限 50MB
+        "interval_minutes": 30,    # 定时采集间隔（0=关闭）
     },
     "publish": {
         "retry_max": 3,
@@ -70,14 +72,33 @@ def _merge(base: dict, override: dict | None) -> dict:
     return out
 
 
+def _load_secrets() -> dict:
+    """本地密钥覆盖文件（data/tg_secrets.yaml，已在 .gitignore）：只放 bot_token/api_hash/api_key 等。"""
+    p = SECRETS_FILE
+    if not p.is_file():
+        return {}
+    try:
+        raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    except Exception:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return raw.get("tg") if isinstance(raw.get("tg"), dict) else raw
+
+
 def tg_cfg(cfg: dict | None) -> dict:
-    """从 qq_feed 的完整 cfg 或直接传入的 tg dict 中取规范化配置。"""
+    """从 qq_feed 的完整 cfg 或直接传入的 tg dict 中取规范化配置，并叠加本地 secrets 覆盖。"""
     if not isinstance(cfg, dict):
-        return copy.deepcopy(DEFAULTS)
-    raw = cfg.get("tg") if isinstance(cfg.get("tg"), dict) else {}
-    if not raw and any(k in cfg for k in ("api", "channel", "sources", "media_dir")):
-        raw = cfg
-    return _merge(DEFAULTS, raw)
+        base = copy.deepcopy(DEFAULTS)
+    else:
+        raw = cfg.get("tg") if isinstance(cfg.get("tg"), dict) else {}
+        if not raw and any(k in cfg for k in ("api", "channel", "sources", "media_dir")):
+            raw = cfg
+        base = _merge(DEFAULTS, raw)
+    sec = _load_secrets()
+    if sec:
+        base = _merge(base, sec)
+    return base
 
 
 def load(path: str | Path | None = None) -> dict:

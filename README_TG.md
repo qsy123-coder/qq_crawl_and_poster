@@ -8,7 +8,7 @@
 - 入库：`tg_feed/store.py`（SQLite `data/tg_feed.db`：`tg_sources / tg_posts / tg_channels / tg_clicks / tg_runs / tg_settings`）
 - 审核台：`/tg`（待审 / 已通过 / 排期 / 已发布 / 失败 / 已跳过 / 全部；改文案、标签、排期、通过、跳过、立即发布）
 - 发布：`tg_feed/publisher_tg.py`（Bot API `sendPhoto/sendVideo/sendMediaGroup`，单条最多 10 图分组，失败自动重试，文案自动追加签名、广告、`?start=` 网站链接）
-- 定时发布：`tg_feed/scheduler.py` 挂在发布台进程里，每 30s 发布到期排期；每日上限 `tg.publish.max_per_day`（默认 40）
+- 定时发布/采集：`tg_feed/scheduler.py` 挂在发布台进程里，每 30s 发布到期排期（每日上限 `tg.publish.max_per_day` 默认 40），并按 `tg.collect.interval_minutes`（默认 30 分钟）自动增量采集图片
 - 归因：`tg_feed/tracker.py` + `tg_feed/bot.py`（`/start <token>` 记点击，`/stats` 看点击/注册/付费）；站点侧回调 `POST /api/tg/track {tok, kind: click|register|pay, user_id?}`（配置 `tg.track.api_key` 后需带 `X-TG-Key` 头）
 - 测试：`tests/test_tg_feed.py`（22 项，全部通过）
 
