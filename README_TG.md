@@ -4,7 +4,7 @@
 
 ## 已实现
 
-- 采集：`tg_feed/collector_tg.py`（Telethon / MTProto，多源频道、相册合并、media 下载压缩、跨源内容哈希去重、禁用关键词过滤）
+- 采集：`tg_feed/collector_tg.py`（Telethon / MTProto，多源频道、相册合并、图片下载压缩、跨源内容哈希去重、禁用关键词过滤；`tg.collect.include_videos` 默认 false，跳过 50-500MB 视频）
 - 入库：`tg_feed/store.py`（SQLite `data/tg_feed.db`：`tg_sources / tg_posts / tg_channels / tg_clicks / tg_runs / tg_settings`）
 - 审核台：`/tg`（待审 / 已通过 / 排期 / 已发布 / 失败 / 已跳过 / 全部；改文案、标签、排期、通过、跳过、立即发布）
 - 发布：`tg_feed/publisher_tg.py`（Bot API `sendPhoto/sendVideo/sendMediaGroup`，单条最多 10 图分组，失败自动重试，文案自动追加签名、广告、`?start=` 网站链接）

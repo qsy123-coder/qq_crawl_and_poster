@@ -294,7 +294,7 @@ class TestCollectorPipeline(TgBase):
                 self.id = mid
                 self.grouped_id = gid
                 self.message = text
-                self.media = object() if media else None
+                self.media = SimpleNamespace(photo=object()) if media else None
                 self.date = datetime(2026, 1, 1, 12, 0, 0)
 
         class FakeClient:

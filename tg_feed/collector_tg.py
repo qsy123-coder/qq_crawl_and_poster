@@ -95,6 +95,13 @@ def _has_media(m) -> bool:
     return bool(getattr(m, "media", None))
 
 
+def _is_photo(m) -> bool:
+    med = getattr(m, "media", None)
+    if not med:
+        return False
+    return type(med).__name__ == "MessageMediaPhoto" or bool(getattr(med, "photo", None))
+
+
 async def _collect_one(cfg: dict, store: TgStore, client, source: str,
                        limit: int, dry_run: bool = False) -> dict:
     tg = tgcfg.tg_cfg(cfg)
@@ -107,9 +114,10 @@ async def _collect_one(cfg: dict, store: TgStore, client, source: str,
     min_id = int(src_row.get("last_msg_id") or 0)
     msgs = [m async for m in client.iter_messages(entity, limit=int(limit), min_id=min_id)]
     groups = group_messages(msgs)
+    include_videos = bool((tg.get("collect") or {}).get("include_videos", False))
     stats = {"source": spec, "title": title, "scanned": len(msgs), "groups": len(groups),
              "inserted": 0, "dup_source": 0, "dup_hash": 0, "empty": 0,
-             "banned": 0, "text_only": 0, "max_msg_id": min_id}
+             "banned": 0, "text_only": 0, "video_skipped": 0, "max_msg_id": min_id}
 
     for grp in groups:
         gid = min(int(getattr(m, "id", 0)) for m in grp)
@@ -118,6 +126,11 @@ async def _collect_one(cfg: dict, store: TgStore, client, source: str,
         if not media_msgs:
             stats["text_only"] += 1
             continue
+        if not include_videos:
+            media_msgs = [m for m in media_msgs if _is_photo(m)]
+            if not media_msgs:
+                stats["video_skipped"] += 1
+                continue
         caption_raw = _msg_caption(grp)
         d0 = getattr(grp[0], "date", None)
         ts0 = 0
@@ -135,7 +148,8 @@ async def _collect_one(cfg: dict, store: TgStore, client, source: str,
                 "created_ts": ts0,
                 "raw": {"source_url": f"https://t.me/{username}/{gid}", "banned": reason},
             })
-            store.update(pid, last_error=reason)
+            if st == "inserted":
+                store.update(pid, last_error=reason)
             continue
         if dry_run:
             stats["inserted"] += 1

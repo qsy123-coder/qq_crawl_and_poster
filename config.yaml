@@ -173,11 +173,14 @@ tg:
   db: data/tg_feed.db
   media_dir: data/tg/media
   api:
-    api_id: 0                      # https://my.telegram.org 申请
-    api_hash: ""
+    api_id: 2040                   # 先用 Telegram Desktop 公开 API 凭证；my.telegram.org 冷却后换自己的
+    api_hash: "b18441a1ff607e10a989891a5462e627"
     session: data/tg/main          # Telethon session 文件（相对项目根）
-    proxy: ""                      # 例: socks5://127.0.0.1:17891
-  sources: []                      # 例: [{channel: "@source_channel", name: "源频道", enabled: true}]
+    proxy: "http://127.0.0.1:7897"
+  sources:
+    - channel: "@R18_3D2DMMD"
+      name: "二次元涩涩（2D3D同人动漫）"
+      enabled: true
   channel:
     id: ""                         # 目标频道 numeric id（-100...）或 @username
     username: ""
@@ -192,6 +195,7 @@ tg:
     max_side: 1600
     jpeg_quality: 86
     max_media_mb: 20
+    include_videos: false          # 默认只搬图片；频道视频多为 50-500MB，Bot API 上限 50MB
   publish:
     retry_max: 3
     retry_delay_minutes: 10

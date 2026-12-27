@@ -38,6 +38,7 @@ DEFAULTS: dict[str, Any] = {
         "max_side": 1600,
         "jpeg_quality": 86,
         "max_media_mb": 20,
+        "include_videos": False,   # 默认只搬图片：视频大（几十~几百MB）且 Bot API 单文件上限 50MB
     },
     "publish": {
         "retry_max": 3,
