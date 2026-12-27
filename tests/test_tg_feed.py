@@ -498,5 +498,79 @@ class TestVideoSupport(TgBase):
         self.assertFalse(publisher_tg._needs_user_upload([(f, ("video", "video/mp4", b""))], limit_mb=45))
 
 
+class TestBatch(TgBase):
+    def _mk(self, n=3):
+        ids = []
+        for i in range(n):
+            pid, _ = self.store.add_post({
+                "source_channel": "@s", "source_msg_id": 300 + i,
+                "content_hash": f"b{i}", "caption": f"post {i}", "status": "pending"})
+            ids.append(pid)
+        return ids
+
+    def test_bulk_approve(self):
+        self._mk(3)
+        n = self.store.bulk_approve(limit=2)
+        self.assertEqual(n, 2)
+        self.assertEqual(self.store.counts()["approved"], 2)
+        self.assertEqual(self.store.counts()["pending"], 1)
+
+    def test_auto_schedule_spacing_and_statuses(self):
+        self._mk(3)
+        cfg = dict(self.cfg, publish={"auto_gap_minutes": 5, "max_per_day": 40,
+                                      "max_per_run": 5, "interval_seconds": 0})
+        r = tg_sched.auto_schedule_pending(self.store, cfg, now="2026-02-01 10:00:00",
+                                           statuses=("pending", "approved"))
+        self.assertEqual(r["scheduled"], 3)
+        rows = self.store.list_posts("scheduled")
+        times = sorted(x["scheduled_at"] for x in rows)
+        self.assertEqual(times, ["2026-02-01 10:01:00", "2026-02-01 10:06:00", "2026-02-01 10:11:00"])
+
+    def test_auto_schedule_daily_limit(self):
+        self._mk(3)
+        cfg = dict(self.cfg, publish={"auto_gap_minutes": 5, "max_per_day": 2})
+        r = tg_sched.auto_schedule_pending(self.store, cfg, now="2026-02-01 10:00:00")
+        self.assertEqual(r["scheduled"], 2)
+        self.assertEqual(self.store.counts()["pending"], 1)
+
+    def test_backfill_ignores_last_msg_id(self):
+        import asyncio
+
+        class FakeMsg:
+            def __init__(self, mid):
+                self.id = mid
+                self.grouped_id = None
+                self.message = f"cap {mid}"
+                self.media = SimpleNamespace(photo=object())
+                self.date = datetime(2026, 1, 1, 12, 0, 0)
+
+        class FakeClient:
+            def __init__(self):
+                self.seen_min_id = None
+
+            async def get_entity(self, spec):
+                return SimpleNamespace(username="demo", title="Demo", id=1)
+
+            async def iter_messages(self, entity, limit=0, min_id=0):
+                self.seen_min_id = min_id
+                for mid in (101, 102):
+                    yield FakeMsg(mid)
+
+            async def download_media(self, m, file=""):
+                out = Path(file + ".jpg")
+                Image.new("RGB", (16, 16), (2, 3, 4)).save(out)
+                return str(out)
+
+        self.store.ensure_source("@demo")
+        self.store.mark_source_scanned("@demo", last_msg_id=999)
+        fc = FakeClient()
+        r = asyncio.run(collector_tg._collect_one(self.cfg, self.store, fc, "@demo", 50,
+                                                  backfill=True))
+        self.assertEqual(fc.seen_min_id, 0)
+        self.assertEqual(r["inserted"], 2)
+        # last_msg_id 不会被回填的旧消息拉低
+        self.assertEqual(self.store.get_source("@demo")["last_msg_id"], 999)
+
+
 if __name__ == "__main__":
     unittest.main()

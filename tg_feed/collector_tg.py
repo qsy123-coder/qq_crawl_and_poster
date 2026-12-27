@@ -116,7 +116,8 @@ def _media_size(m) -> int:
 
 
 async def _collect_one(cfg: dict, store: TgStore, client, source: str,
-                       limit: int, dry_run: bool = False) -> dict:
+                       limit: int, dry_run: bool = False, backfill: bool = False,
+                       include_videos_override: bool | None = None) -> dict:
     tg = tgcfg.tg_cfg(cfg)
     media_dir = tgcfg.resolve_path(tg.get("media_dir"), "data/tg/media")
     spec = normalize_channel(source)
@@ -124,11 +125,12 @@ async def _collect_one(cfg: dict, store: TgStore, client, source: str,
     entity = await client.get_entity(int(spec) if spec.lstrip("-").isdigit() else spec)
     username = getattr(entity, "username", "") or spec.lstrip("@")
     title = getattr(entity, "title", "") or username
-    min_id = int(src_row.get("last_msg_id") or 0)
+    min_id = 0 if backfill else int(src_row.get("last_msg_id") or 0)
     msgs = [m async for m in client.iter_messages(entity, limit=int(limit), min_id=min_id)]
     groups = group_messages(msgs)
     cset = tg.get("collect") or {}
-    include_videos = bool(cset.get("include_videos", False))
+    include_videos = (bool(include_videos_override) if include_videos_override is not None
+                      else bool(cset.get("include_videos", False)))
     max_video_mb = int(cset.get("max_video_mb", 0) or 0)
     max_video_bytes = max_video_mb * 1024 * 1024 if max_video_mb > 0 else 0
     stats = {"source": spec, "title": title, "scanned": len(msgs), "groups": len(groups),
@@ -237,7 +239,8 @@ async def _collect_one(cfg: dict, store: TgStore, client, source: str,
 
 
 async def _run_async(cfg: dict, store: TgStore, sources: list[str], limit: int,
-                     dry_run: bool = False) -> list[dict]:
+                     dry_run: bool = False, backfill: bool = False,
+                     include_videos_override: bool | None = None) -> list[dict]:
     try:
         from telethon import TelegramClient
     except ImportError as e:
@@ -259,7 +262,9 @@ async def _run_async(cfg: dict, store: TgStore, sources: list[str], limit: int,
     try:
         for src in sources:
             try:
-                r = await _collect_one(cfg, store, client, src, limit, dry_run=dry_run)
+                r = await _collect_one(cfg, store, client, src, limit, dry_run=dry_run,
+                                       backfill=backfill,
+                                       include_videos_override=include_videos_override)
             except Exception as e:
                 log.exception("采集失败 %s", src)
                 store.mark_source_scanned(normalize_channel(src), error=str(e))
@@ -290,9 +295,10 @@ async def _login_async(cfg: dict) -> None:
 
 
 def run_collect(cfg: dict, store: TgStore, source: str | None = None, limit: int | None = None,
-                dry_run: bool = False) -> dict:
+                dry_run: bool = False, backfill: int = 0,
+                photos_only: bool = False) -> dict:
     tg = tgcfg.tg_cfg(cfg)
-    lim = int(limit or (tg.get("collect") or {}).get("default_limit", 100))
+    lim = int(backfill or limit or (tg.get("collect") or {}).get("default_limit", 100))
     if source:
         store.ensure_source(normalize_channel(source))
         sources = [normalize_channel(source)]
@@ -308,13 +314,16 @@ def run_collect(cfg: dict, store: TgStore, source: str | None = None, limit: int
                         sources.append(normalize_channel(ch))
     started = now_str()
     if dry_run:
-        detail = f"dry_run sources={sources} limit={lim}"
+        detail = f"dry_run sources={sources} limit={lim} backfill={int(backfill or 0)} photos_only={photos_only}"
         store.log_run("collect", True, detail, started)
-        return {"ok": True, "dry_run": True, "sources": sources, "limit": lim}
+        return {"ok": True, "dry_run": True, "sources": sources, "limit": lim,
+                "backfill": int(backfill or 0)}
     if not sources:
         return {"ok": False, "error": "没有启用中的源频道，先在 config.yaml 的 tg.sources 或 /tg 页面添加"}
     try:
-        out = asyncio.run(_run_async(cfg, store, sources, lim))
+        out = asyncio.run(_run_async(cfg, store, sources, lim,
+                                     backfill=bool(backfill),
+                                     include_videos_override=(False if photos_only else None)))
         ok = not any(r.get("error") for r in out)
         store.log_run("collect", ok, str(out)[:1500], started)
         return {"ok": ok, "results": out}
@@ -331,6 +340,8 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("collect", help="采集源频道")
     p.add_argument("--source", default=None, help="只采这个源频道（@name 或 t.me 链接）")
     p.add_argument("--limit", type=int, default=0)
+    p.add_argument("--backfill", type=int, default=0, help="忽略 last_msg_id，往前回填最近 N 条")
+    p.add_argument("--photos-only", action="store_true", help="本次只收图片，跳过视频")
     p.add_argument("--dry-run", action="store_true")
     sub.add_parser("sources", help="列出已登记源频道")
     args = ap.parse_args(argv)
@@ -346,7 +357,8 @@ def main(argv: list[str] | None = None) -> None:
                 print(s["channel"], "|", s["name"], "| last_msg_id=", s["last_msg_id"],
                       "|", s["last_scanned_at"] or "-", "|", s["last_error"] or "")
             return
-        r = run_collect(cfg, store, args.source, args.limit or None, args.dry_run)
+        r = run_collect(cfg, store, args.source, args.limit or None, args.dry_run,
+                        backfill=args.backfill, photos_only=args.photos_only)
         print(r)
     finally:
         store.close()

@@ -48,3 +48,10 @@ python -m unittest tests.test_tg_feed -v
 - 定时发布线程随发布台启动；未配置 `channel.id/username` 或 `bot_token` 时自动跳过。
 - 目前发布走 Bot API，不需要 userbot 发帖；采集用的接码注册号只需保持 session 有效。
 - 同一时间只允许一个采集任务；`/tg` 页面 4s 轮询运行状态。
+
+## 批量搬运（2026-12-28）
+
+- 历史回填：`python -m tg_feed.collector_tg collect --backfill 50 --photos-only` 或 `/tg` 页面「回填图片50」（忽略 last_msg_id 往前扫最近 N 条，自动跳过已入库）。
+- 自动批量：`tg.publish.auto_approve=true` + `auto_gap_minutes=5`，调度线程每 30s 把 `pending` 帖按 5 分钟间隔自动排期并发布，受 `max_per_day`（默认 40）限制。
+- 页面按钮：`全部通过`（POST `/api/tg/bulk {action:"approve"}`）、`批量排期`（POST `/api/tg/bulk {action:"schedule"}`）。
+- 采集后台化：定时采集在独立线程，不阻塞定时发布；单测 30 项。

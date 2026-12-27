@@ -147,12 +147,15 @@ def _start_collect(app, body: dict) -> dict:
     source = str(body.get("source") or "").strip() or None
     limit = int(body.get("limit") or 0) or None
     dry_run = bool(body.get("dry_run"))
+    backfill = int(body.get("backfill") or 0)
+    photos_only = bool(body.get("photos_only"))
 
     def worker():
         db = None
         try:
             db = _store(app)
-            r = collector.run_collect(cfg, db, source=source, limit=limit, dry_run=dry_run)
+            r = collector.run_collect(cfg, db, source=source, limit=limit, dry_run=dry_run,
+                                      backfill=backfill, photos_only=photos_only)
         except Exception as e:
             log.exception("TG 采集异常")
             r = {"ok": False, "error": str(e)}
@@ -223,6 +226,26 @@ def route_post(handler, app, path: str, body: dict) -> bool:
         r = _start_collect(app, body)
         handler._send(200 if r.get("ok") else 409, r)
         return True
+    if path == "/api/tg/bulk":
+        action = str(body.get("action") or "").strip()
+        limit = max(1, min(500, int(body.get("limit") or 100)))
+        db = _store(app)
+        try:
+            if action == "approve":
+                n = db.bulk_approve(limit=limit, statuses=("pending",))
+                handler._send(200, {"ok": True, "approved": n, "counts": db.counts()})
+                return True
+            if action == "schedule":
+                from . import scheduler as sched
+                statuses = tuple(body.get("statuses") or ("pending", "approved"))
+                r = sched.auto_schedule_pending(db, app.cfg, statuses=statuses, limit=limit,
+                                                gap_minutes=body.get("gap_minutes"))
+                handler._send(200, {**r, "counts": db.counts()})
+                return True
+            handler._err(400, "action 仅支持 approve / schedule")
+            return True
+        finally:
+            db.close()
     if path == "/api/tg/publish_due":
         db = _store(app)
         try:

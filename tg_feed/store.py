@@ -290,6 +290,22 @@ class TgStore:
         return self.update(post_id, status="scheduled", scheduled_at=when,
                            reviewed_at=now_str(), last_error="")
 
+    def pending_rows(self, limit: int = 100, statuses: tuple = ("pending",)) -> list[dict]:
+        marks = ",".join("?" for _ in statuses)
+        rows = self.conn.execute(
+            f"SELECT * FROM tg_posts WHERE status IN ({marks}) ORDER BY id ASC LIMIT ?",
+            (*statuses, int(limit))).fetchall()
+        return [dict(r) for r in rows]
+
+    def bulk_approve(self, limit: int = 100, statuses: tuple = ("pending",)) -> int:
+        marks = ",".join("?" for _ in statuses)
+        cur = self.conn.execute(
+            f"UPDATE tg_posts SET status='approved', reviewed_at=?, rejected_at=NULL, last_error='' "
+            f"WHERE id IN (SELECT id FROM tg_posts WHERE status IN ({marks}) ORDER BY id ASC LIMIT ?)",
+            (now_str(), *statuses, int(limit)))
+        self.conn.commit()
+        return int(cur.rowcount or 0)
+
     def due(self, now: str | None = None, limit: int = 10) -> list[dict]:
         now = now or now_str()
         rows = self.conn.execute(

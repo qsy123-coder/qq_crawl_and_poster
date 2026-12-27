@@ -206,6 +206,30 @@
         await refresh();
       } catch (e) { toast(e.message, true); }
     });
+    $("btnBackfill").addEventListener("click", async () => {
+      if (!confirm("往前回填最近 50 条（只收图片，已入库的自动跳过）？")) return;
+      try {
+        await api("/api/tg/collect", { method: "POST", body: JSON.stringify({ backfill: 50, photos_only: true }) });
+        toast("已开始回填历史图片");
+        await refresh();
+      } catch (e) { toast(e.message, true); }
+    });
+    $("btnBulkApprove").addEventListener("click", async () => {
+      if (!confirm("把所有待审帖标记为已通过？")) return;
+      try {
+        const j = await api("/api/tg/bulk", { method: "POST", body: JSON.stringify({ action: "approve", limit: 200 }) });
+        toast(`已通过 ${j.approved} 条`);
+        await refresh();
+      } catch (e) { toast(e.message, true); }
+    });
+    $("btnBulkSchedule").addEventListener("click", async () => {
+      if (!confirm("把待审/已通过帖按 5 分钟间隔批量排期？")) return;
+      try {
+        const j = await api("/api/tg/bulk", { method: "POST", body: JSON.stringify({ action: "schedule", limit: 200 }) });
+        toast(`已排期 ${j.scheduled || 0} 条`);
+        await refresh();
+      } catch (e) { toast(e.message, true); }
+    });
     $("btnPublishDue").addEventListener("click", async () => {
       if (!confirm("立即发布所有到期排期帖子？")) return;
       try {

@@ -205,6 +205,8 @@ tg:
     max_per_day: 40                # 每日自动发布上限（0=不限）
     interval_seconds: 3
     user_fallback: true            # >45MB 视频用 Telethon 账号上传（Bot API 上限 50MB）
+    auto_approve: true             # 采集入库的待审帖自动排期发布（批量搬运）
+    auto_gap_minutes: 5            # 自动排期每条间隔 5 分钟
   track:
     prefix: ch_main
     api_key: ""                    # 站点回调 /api/tg/track 的 X-TG-Key，留空不校验
