@@ -131,20 +131,81 @@ async def _collect_one(cfg: dict, store: TgStore, client, source: str,
     cset = tg.get("collect") or {}
     include_videos = (bool(include_videos_override) if include_videos_override is not None
                       else bool(cset.get("include_videos", False)))
+    video_mode = str(cset.get("video_mode") or "").strip().lower()
+    if include_videos_override is False:
+        video_mode = "skip"
+    elif not video_mode:
+        video_mode = "download" if include_videos else "skip"
     max_video_mb = int(cset.get("max_video_mb", 0) or 0)
     max_video_bytes = max_video_mb * 1024 * 1024 if max_video_mb > 0 else 0
     stats = {"source": spec, "title": title, "scanned": len(msgs), "groups": len(groups),
              "inserted": 0, "dup_source": 0, "dup_hash": 0, "empty": 0,
-             "banned": 0, "text_only": 0, "video_skipped": 0, "max_msg_id": min_id}
+             "banned": 0, "text_only": 0, "video_skipped": 0, "video_forwarded": 0,
+             "max_msg_id": min_id}
 
     for grp in groups:
         gid = min(int(getattr(m, "id", 0)) for m in grp)
         stats["max_msg_id"] = max(stats["max_msg_id"], gid)
+        if store.conn.execute("SELECT 1 FROM tg_posts WHERE source_channel=? AND source_msg_id=?",
+                              (spec, gid)).fetchone():
+            stats["dup_source"] += 1
+            continue
         media_msgs = [m for m in grp if _has_media(m)]
         if not media_msgs:
             stats["text_only"] += 1
             continue
-        if not include_videos:
+        # 服务器端转发模式：含视频/文档的帖子不下载，记录 msg_ids 由 Telethon 直接转发
+        if video_mode == "forward":
+            vids = [m for m in media_msgs if not _is_photo(m)]
+            if vids:
+                caption_raw = _msg_caption(grp)
+                reason = processor.check_banned(caption_raw)
+                d0 = getattr(grp[0], "date", None)
+                ts0 = 0
+                if d0 is not None:
+                    try:
+                        ts0 = int(d0.timestamp())
+                    except Exception:
+                        ts0 = 0
+                cap = processor.clean_caption(caption_raw)
+                if reason:
+                    stats["banned"] += 1
+                    pid, st = store.add_post({
+                        "source_channel": spec, "source_msg_id": gid, "content_hash": "",
+                        "caption": cap, "status": "rejected", "created_ts": ts0,
+                        "raw": {"source_url": f"https://t.me/{username}/{gid}",
+                                "banned": reason, "forward": True,
+                                "msg_ids": [int(getattr(m, "id", 0)) for m in grp]}})
+                    if st == "inserted":
+                        store.update(pid, last_error=reason)
+                    continue
+                if dry_run:
+                    stats["inserted"] += 1
+                    stats["video_forwarded"] += 1
+                    continue
+                ids = [int(getattr(m, "id", 0)) for m in grp]
+                size = max((_media_size(m) for m in grp), default=0)
+                chash = processor.content_hash(cap, [f"fwd:{spec}:{gid}"])
+                pid, st = store.add_post({
+                    "source_channel": spec, "source_msg_id": gid, "content_hash": chash,
+                    "caption": cap, "media": [{"kind": "video", "forward": True,
+                                                "file": "", "bytes": size}],
+                    "local_media": [], "status": "pending", "created_ts": ts0,
+                    "raw": {"source_url": f"https://t.me/{username}/{gid}",
+                            "forward": True, "msg_ids": ids,
+                            "grouped": bool(getattr(grp[0], "grouped_id", None)),
+                            "media_count": len(ids), "size": size}})
+                if st == "inserted":
+                    stats["inserted"] += 1
+                    stats["video_forwarded"] += 1
+                else:
+                    stats["dup_hash"] += 1
+                continue
+            # 纯图片组走正常下载流程
+            media_msgs = [m for m in media_msgs if _is_photo(m)]
+            if not media_msgs:
+                continue
+        if video_mode != "download":
             media_msgs = [m for m in media_msgs if _is_photo(m)]
             if not media_msgs:
                 stats["video_skipped"] += 1

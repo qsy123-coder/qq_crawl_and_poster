@@ -55,3 +55,10 @@ python -m unittest tests.test_tg_feed -v
 - 自动批量：`tg.publish.auto_approve=true` + `auto_gap_minutes=5`，调度线程每 30s 把 `pending` 帖按 5 分钟间隔自动排期并发布，受 `max_per_day`（默认 40）限制。
 - 页面按钮：`全部通过`（POST `/api/tg/bulk {action:"approve"}`）、`批量排期`（POST `/api/tg/bulk {action:"schedule"}`）。
 - 采集后台化：定时采集在独立线程，不阻塞定时发布；单测 30 项。
+
+## 服务器端转发模式（2026-12-28）
+
+- `tg.collect.video_mode: forward`：含视频的源帖不下载，采集时只记录 `msg_ids`；发布时用 Telethon 采集账号 `forward_messages(..., drop_author=True)` 直接转发到目标频道并改写 caption（追加签名/广告/`?start=` 链接）。
+- 实测 149MB 视频瞬间转发到 `@sese_channel`，`fwd_from=None`（不显示 Forwarded from 源频道），caption 已替换为我们的文案。
+- 回填 50 条新增 28 条视频帖；`auto_approve/auto_gap_minutes` 会自动排期每 5 分钟转发一条，受 `max_per_day` 限制。
+- `publish.forward_drop_author: true` 控制是否隐藏来源；设为 false 会显示 Forwarded from 源频道。

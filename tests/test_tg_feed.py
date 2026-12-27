@@ -572,5 +572,51 @@ class TestBatch(TgBase):
         self.assertEqual(self.store.get_source("@demo")["last_msg_id"], 999)
 
 
+class TestForwardMode(TgBase):
+    def test_collect_forward_mode_without_download(self):
+        import asyncio
+
+        class FakeMsg:
+            def __init__(self, mid, size):
+                self.id = mid
+                self.grouped_id = None
+                self.message = f"video {mid}"
+                self.date = datetime(2026, 1, 1, 12, 0, 0)
+                self.media = SimpleNamespace(document=SimpleNamespace(size=size))
+
+        class FakeClient:
+            async def get_entity(self, spec):
+                return SimpleNamespace(username="demo_src", title="Demo", id=1)
+
+            async def iter_messages(self, entity, limit=0, min_id=0):
+                yield FakeMsg(500, 200 * 1024 * 1024)
+
+            async def download_media(self, m, file=""):
+                raise AssertionError("forward mode should not download media")
+
+        cfg = dict(self.cfg, collect={"video_mode": "forward"})
+        r = asyncio.run(collector_tg._collect_one(cfg, self.store, FakeClient(), "@demo_src", 10))
+        self.assertEqual(r["inserted"], 1)
+        self.assertEqual(r["video_forwarded"], 1)
+        post = self.store.get(self.store.list_posts("pending")[0]["id"])
+        self.assertEqual(post["local_media"], [])
+        self.assertTrue(post["raw"]["forward"])
+        self.assertEqual(post["raw"]["msg_ids"], [500])
+
+    def test_publisher_forward_dry_run(self):
+        pid, _ = self.store.add_post({
+            "source_channel": "@demo_src", "source_msg_id": 501,
+            "content_hash": "fwd1", "caption": "video cap", "status": "pending",
+            "media": [{"kind": "video", "forward": True, "bytes": 123456}],
+            "raw": {"forward": True, "msg_ids": [501]},
+        })
+        p = self.store.get(pid)
+        self.assertTrue(publisher_tg.is_forward_post(p))
+        r = publisher_tg.send_post(self.cfg, self.store, p, dry_run=True)
+        self.assertTrue(r["ok"])
+        self.assertTrue(r["preview"]["forward"])
+        self.assertEqual(r["preview"]["msg_ids"], [501])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -40,6 +40,7 @@ DEFAULTS: dict[str, Any] = {
         "jpeg_quality": 86,
         "max_media_mb": 20,
         "include_videos": False,   # 只搬图片；true 时按 max_video_mb 下载小视频
+        "video_mode": "",          # ""=按 include_videos；download=下载小视频；forward=服务器端转发；skip=跳过
         "max_video_mb": 15,        # include_videos=true 时允许下载的最大视频大小
         "interval_minutes": 30,    # 定时采集间隔（0=关闭）
     },

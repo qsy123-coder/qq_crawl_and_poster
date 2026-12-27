@@ -194,6 +194,56 @@ def _needs_user_upload(paths_items: list, limit_mb: int = BOT_UPLOAD_LIMIT_MB) -
     return any(p.stat().st_size > limit for p, _ in paths_items if p.is_file())
 
 
+def is_forward_post(post: dict) -> bool:
+    if (post.get("raw") or {}).get("forward") or (post.get("raw") or {}).get("msg_ids"):
+        return True
+    return any(isinstance(m, dict) and m.get("forward") for m in (post.get("media") or []))
+
+
+async def _forward_user_async(cfg: dict, post: dict, text: str) -> list[int]:
+    """服务器端转发：用 Telethon 用户账号把源频道消息直接转发到目标频道，并改写 caption。"""
+    try:
+        from telethon import TelegramClient
+    except ImportError as e:
+        raise RuntimeError("缺少 telethon，无法服务器端转发") from e
+    from .collector_tg import _parse_proxy, normalize_channel
+    tg = tgcfg.tg_cfg(cfg)
+    api = tg.get("api") or {}
+    api_id = int(api.get("api_id") or 0)
+    api_hash = str(api.get("api_hash") or "")
+    if not api_id or not api_hash:
+        raise RuntimeError("tg.api.api_id/api_hash 未配置")
+    session = str(tgcfg.resolve_path(api.get("session"), "data/tg/main"))
+    raw = post.get("raw") or {}
+    ids = raw.get("msg_ids") or [int(post.get("source_msg_id") or 0)]
+    ids = [int(x) for x in ids if int(x or 0) > 0]
+    src = normalize_channel(post.get("source_channel") or raw.get("source_channel") or "")
+    chat_id = _chat_id(cfg)
+    if not src or not ids or not chat_id:
+        raise RuntimeError("转发参数不完整（source_channel/msg_ids/chat_id）")
+    drop_author = bool((tg.get("publish") or {}).get("forward_drop_author", True))
+    client = TelegramClient(session, api_id, api_hash, proxy=_parse_proxy(api.get("proxy") or ""))
+    await client.connect()
+    try:
+        if not await client.is_user_authorized():
+            raise RuntimeError("Telethon session 未登录，无法转发")
+        target = await client.get_entity(int(chat_id) if str(chat_id).lstrip("-").isdigit() else chat_id)
+        src_ent = await client.get_entity(src)
+        res = await client.forward_messages(target, ids if len(ids) > 1 else ids[0],
+                                            from_peer=src_ent, drop_author=drop_author)
+        msgs = res if isinstance(res, list) else [res]
+        out_ids = [int(getattr(m, "id", 0) or 0) for m in msgs if getattr(m, "id", None)]
+        # 改写 caption（保留我们自己的签名/广告/start 链接）
+        if out_ids and text is not None:
+            try:
+                await client.edit_message(target, out_ids[0], text)
+            except Exception:
+                pass
+        return out_ids
+    finally:
+        await client.disconnect()
+
+
 def send_post(cfg: dict, store: TgStore, post: dict, dry_run: bool = False,
               sender=None) -> dict:
     """发送单条帖子。sender(method, params, files) 可注入用于测试。"""
@@ -207,12 +257,23 @@ def send_post(cfg: dict, store: TgStore, post: dict, dry_run: bool = False,
         item = _media_item(p)
         if item:
             items.append((p, item))
+    fwd = is_forward_post(post)
     if dry_run:
+        raw_ids = (post.get("raw") or {}).get("msg_ids") or [post.get("source_msg_id")]
         return {"ok": True, "dry_run": True, "preview": {
             "chat_id": chat_id, "caption": caption, "token": tok,
-            "media_count": len(items), "media": [str(p) for p, _ in items]}}
+            "forward": fwd, "msg_ids": raw_ids,
+            "media_count": len(items) if not fwd else len(raw_ids),
+            "media": [str(p) for p, _ in items]}}
     if not chat_id:
         return {"ok": False, "error": "tg.channel.id / username 未配置"}
+    if fwd:
+        try:
+            ids = asyncio.run(_forward_user_async(cfg, post, caption))
+            return {"ok": True, "msg_ids": ids, "caption": caption, "token": tok,
+                    "backend": "forward"}
+        except Exception as e:
+            return {"ok": False, "error": f"服务器端转发失败: {e}"}
     if not items:
         return {"ok": False, "error": "没有可发送的本地图片/视频"}
 

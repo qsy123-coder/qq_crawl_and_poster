@@ -195,8 +195,9 @@ tg:
     max_side: 1600
     jpeg_quality: 86
     max_media_mb: 20
-    include_videos: true           # 采集小视频（受 max_video_mb 限制）
-    max_video_mb: 15               # 只下载 <=15MB 的视频（当前代理慢，大视频先跳过）
+    include_videos: false          # 下载模式开关（video_mode 为空时生效）
+    video_mode: forward            # forward=视频服务器端转发（免下载）；download=下载小视频；skip=跳过
+    max_video_mb: 15               # download 模式只下载 <=15MB 的视频
     interval_minutes: 30           # 定时采集间隔（0=关闭）
   publish:
     retry_max: 3
