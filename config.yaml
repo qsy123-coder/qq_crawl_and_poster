@@ -182,13 +182,13 @@ tg:
       name: "二次元涩涩（2D3D同人动漫）"
       enabled: true
   channel:
-    id: ""                         # 目标频道 numeric id（-100...）或 @username
-    username: ""
-    bot_token: ""                  # BotFather 申请的 bot token（需是频道管理员）
-    discussion_group: ""
-    website_url: ""                # AI 酒馆网站，用于 ?start= 归因
-    signature: ""                  # 每条帖子末尾固定签名
-    ad_text: ""                    # 固定广告文案
+    id: "-1005803047315"           # 目标频道 numeric id（-100...）或 @username
+    username: "sese_channel"
+    bot_token: ""                  # 放 data/tg_secrets.yaml（已 gitignore）
+    discussion_group: "@sese_talk"   # 讨论群 https://t.me/sese_talk
+    website_url: "https://soramy.com/"   # AI 酒馆网站，用于 ?start= 归因
+    signature: "@sese_channel"
+    ad_text: "更多二次元内容请访问：soramy.com"
     nsfw: true
   collect:
     default_limit: 100
