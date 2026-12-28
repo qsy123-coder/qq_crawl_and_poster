@@ -4,6 +4,37 @@
 > 日期：2026-12-28
 > 关联：`tg_feed/`、`config.yaml`、`data/tg_secrets.yaml`、lan-ai 项目（`docs/ops-runbook.md`、`scripts/install_lan_monitor.sh`）
 
+
+## 0. 预检结果（2026-12-28，只读 ssh lan-old）
+
+服务器：`lan-old` = 43.135.10.175（VM-0-16-ubuntu，Ubuntu 22.04.5，2 vCPU，1.93GB RAM，40GB 磁盘 56% 已用、17GB 可用，swap 2GB 已用约 1GB，uptime 59 天，load 0.13）。Python 3.10.12，`flock` 可用，`sqlite3` CLI 未装（备份改用 Python sqlite3 backup API）。
+
+已有任务（均未改动、必须避开或保持独立）：
+
+| 任务 | 时间 | 资源/说明 |
+|---|---|---|
+| `/etc/cron.d/lan-monitor` | 每 5 分钟（:00） | 监控/告警，python3 |
+| `/etc/cron.d/lan-backup` | 每日 04:30 | lan 备份 |
+| `/etc/cron.d/lan-prune` | 每周日 05:00 | 日志清理 |
+| `/etc/cron.d/certbot-venv` | 每日 03:17 | 证书续期 + reload nginx |
+| `card-sync.timer` | 每 2 分钟（启动后约 1s 完成） | 首页卡片同步，`Nice=10`，`MemoryMax=512M`，`CPUQuota=50%` |
+| `soramy-failover.timer` | 每 20 秒 | soramy.com 源站健康检查/故障切换，极轻 |
+| `kekehxl-watcher.service` / `kekehxl-healthcheck.timer` | 常驻 / 每日 08:07±180s | 外部站点监测 |
+| `mihomo.service` / `mihomo-farm.service` | 常驻 | 7890/7898（lan 引擎，出口日本 52.193.249.224）与 7891/9091（farm，出口日本） |
+| 其他常驻 | — | blazecv Chrome（约 500MB）、next-server、warp-svc、farm-runner 等 |
+
+代理/Telegram：`127.0.0.1:7890`、`127.0.0.1:7898`、`7891` 均可出网（日本 Tokyo 节点）；`https://api.telegram.org/` 经 7890 和直连都返回 302。注意服务器出口是日本/香港，不是账号注册地美国；迁移后用 `cron health` 实测 session 是否可用（session 已授权通常可用；Bot 发帖不依赖 IP 国家）。
+
+**对其它任务的影响评估**：隔离部署 + 资源限制后影响很低：
+
+- 不新增常驻服务、不改动 mihomo/systemd/lan-ai 任何文件；只新增 `/etc/cron.d/tg-feed` 与 `/opt/tg_feed`；
+- 任务均为秒级单次进程，`nice -n 19 ionice -c 3` + `timeout` + `flock`；单次内存约 60–150MB，远低于当前 890MB 可用内存；
+- 调度错峰：tick 用 `2-59/5`（每分钟 2/7/12…），避开 `lan-monitor` 的 :00；每日采集放 `08:23`（避开 08:07±180s 的 kekehxl 巡检和 lan-monitor :00）；备份放 `02:40`（避开 03:10–03:30 e2scrub、03:17 certbot、04:30 lan-backup）；
+- 不占用任何新端口；Telegram 流量走现有 mihomo `127.0.0.1:7890`，仅少量请求；
+- 不读写 `/opt/lan`、不碰 `accounts.json` / `out/` / `lan.db`。
+
+**如果之后观察到 load/内存紧张**：把 tick 从每 5 分钟改成每 10 分钟（`3-59/10`），或把每日采集降到 1 次并跳过回填。
+
 ## 1. 目标
 
 把当前跑在 Windows 本机（发布台 8788 进程内）的 tg_feed 采集/排期/发布，迁到已有香港服务器上做**每天定时运行**：
@@ -61,10 +92,10 @@
 
 | cron 文件 `/etc/cron.d/tg-feed` | 时间 | 命令 | 作用 |
 |---|---|---|---|
-| tick | `*/5 * * * *` | `flock -n /opt/tg_feed/data/.cron.lock timeout 240 /opt/tg_feed/venv/bin/python -m tg_feed.cron tick --max-run 5` | 自动排期 pending + 发布到期排期（每日上限 40；每 5 分钟执行，单次最多 5 条） |
-| daily-collect | `5 8 * * *`（可调整） | `flock -n ... timeout 900 python -m tg_feed.cron collect --backfill 50` | 每天 08:05 采集源频道新增（增量 + 回填最近 50 条；图片下载、视频转发标记） |
-| backup | `30 3 * * *` | `python -m tg_feed.cron backup` | SQLite `.backup` + 配置/密钥打包，保留 7 份，清理旧媒体 |
-| health | `0 9 * * *`（可选） | `python -m tg_feed.cron health` | 检查账号 session、proxy、Telegram API、最近发布/失败数，写日志/告警 webhook |
+| tick | `2-59/5 * * * *` | `flock -n /opt/tg_feed/data/.cron.lock nice -n 19 ionice -c 3 timeout 240 /opt/tg_feed/venv/bin/python -m tg_feed.cron tick --max-run 5` | 自动排期 pending + 发布到期排期（每日上限 40；每 5 分钟执行，单次最多 5 条；错开 lan-monitor :00） |
+| daily-collect | `23 8 * * *` | `flock -n ... nice -n 19 timeout 900 python -m tg_feed.cron collect --backfill 50` | 每天 08:23 采集源频道新增（增量 + 回填最近 50 条；图片下载、视频转发标记；避开 08:07±180s 巡检） |
+| backup | `40 2 * * *` | `nice -n 19 python -m tg_feed.cron backup` | SQLite 在线 backup + secrets/session 打包，保留 7 份（避开 03:17 certbot、03:30 e2scrub、04:30 lan-backup） |
+| health | `12 9 * * *`（可选） | `nice -n 19 python -m tg_feed.cron health` | 检查账号 session、proxy、Telegram API、最近发布/失败数，写日志 |
 
 说明：
 - tick 每 5 分钟跑一次，到点排期误差 ≤5 分钟；auto_gap_minutes 保持 5；`max_per_day=40` 已在 DB 计数中执行，不需要额外限制。

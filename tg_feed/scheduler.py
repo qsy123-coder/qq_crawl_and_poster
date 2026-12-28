@@ -59,6 +59,20 @@ def auto_schedule_pending(store: TgStore, cfg: dict, now: str | None = None,
     return {"ok": True, "scheduled": len(ids), "ids": ids}
 
 
+def in_window(now_s: str, window) -> bool:
+    """发布窗口；window=[start,end]（HH:MM），空/缺省=不限制；支持跨零点。"""
+    if not window or not isinstance(window, (list, tuple)) or len(window) < 2:
+        return True
+    try:
+        t = str(now_s)[11:16]
+        start, end = str(window[0])[:5], str(window[1])[:5]
+        if start <= end:
+            return start <= t < end
+        return t >= start or t < end
+    except Exception:
+        return True
+
+
 def published_today(store: TgStore, day: str | None = None) -> int:
     day = day or datetime.now().strftime("%Y-%m-%d")
     r = store.conn.execute(
@@ -77,6 +91,10 @@ def tick(app, now: str | None = None, sender=None) -> dict:
     if not str(ch.get("bot_token") or "").strip():
         return {"ok": False, "skipped": "no_token"}
     pub = tg.get("publish") or {}
+    now_s = now or now_str()
+    if not in_window(now_s, pub.get("window")):
+        return {"ok": True, "skipped": "outside_window", "count": 0,
+                "window": pub.get("window")}
     max_day = int(pub.get("max_per_day", 40) or 0)
     max_run = max(1, int(pub.get("max_per_run", 5) or 5))
     store = TgStore(tgcfg.resolve_path(tg.get("db"), "data/tg_feed.db"))

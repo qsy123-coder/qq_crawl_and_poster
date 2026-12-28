@@ -1,0 +1,4 @@
+telethon>=1.36
+PyYAML>=6.0
+Pillow>=10
+python-socks[asyncio]>=2.4

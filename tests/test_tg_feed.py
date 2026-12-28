@@ -618,5 +618,37 @@ class TestForwardMode(TgBase):
         self.assertEqual(r["preview"]["msg_ids"], [501])
 
 
+class TestCronWindowBackup(TgBase):
+    def test_window_helper(self):
+        self.assertTrue(tg_sched.in_window("2026-01-01 08:10:00", ["08:10", "23:00"]))
+        self.assertTrue(tg_sched.in_window("2026-01-01 22:59:00", ["08:10", "23:00"]))
+        self.assertFalse(tg_sched.in_window("2026-01-01 23:00:00", ["08:10", "23:00"]))
+        self.assertFalse(tg_sched.in_window("2026-01-01 03:00:00", ["08:10", "23:00"]))
+        self.assertTrue(tg_sched.in_window("2026-01-01 23:30:00", ["23:00", "01:00"]))
+        self.assertTrue(tg_sched.in_window("2026-01-01 00:30:00", ["23:00", "01:00"]))
+        self.assertTrue(tg_sched.in_window("2026-01-01 03:00:00", []))
+
+    def test_tick_outside_window_skips(self):
+        cfg = dict(self.cfg, publish={"window": ["08:10", "23:00"], "max_per_day": 5})
+        app = SimpleNamespace(cfg=cfg)
+        r = tg_sched.tick(app, now="2026-01-01 03:00:00")
+        self.assertEqual(r["skipped"], "outside_window")
+
+    def test_backup_creates_tar_and_prunes(self):
+        from types import SimpleNamespace
+        from tg_feed import cron as tg_cron
+        self.store.add_post({"source_channel": "@s", "source_msg_id": 1,
+                             "content_hash": "bk", "caption": "x"})
+        args = SimpleNamespace(backup_dir=str(self.tmp / "bk"), keep=1)
+        r1 = tg_cron.cmd_backup(self.cfg, args)
+        self.assertTrue(r1["ok"])
+        self.assertTrue(Path(r1["backup"]).is_file())
+        import time as _time
+        _time.sleep(1.1)
+        r2 = tg_cron.cmd_backup(self.cfg, args)
+        self.assertTrue(r2["ok"])
+        self.assertEqual(len(list((self.tmp / "bk").glob("tg_feed-*.tgz"))), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
