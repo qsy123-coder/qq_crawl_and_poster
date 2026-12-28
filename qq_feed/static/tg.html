@@ -6,14 +6,14 @@
 <title>TG搬运 · 频道发布台</title>
 <link rel="stylesheet" href="/style.css">
 </head>
-<body class="page">
+<body>
 
 <header class="topbar">
   <div class="brand">
     <span class="brand-mark" aria-hidden="true"></span>
     <div class="brand-text">
       <h1>QQ频道发布台</h1>
-      <span>TG 搬运审核</span>
+      <span>TG 搬运</span>
     </div>
   </div>
   <nav class="topnav" aria-label="主导航">
@@ -25,161 +25,52 @@
   </nav>
   <div class="topbar-actions">
     <span id="tgHint" class="topbar-note">读取状态…</span>
+    <button class="btn ghost small" id="btnRefresh">刷新</button>
   </div>
 </header>
 
-<main class="page-main wide">
-  <section id="tgDash" class="stack tg-dash">
-    <div class="panel">
-      <div class="panel-head">
-        <h2>今日看板</h2>
-        <span class="hint" id="dashMeta">加载中…</span>
+<section class="tg-strip" id="tgStrip">
+  <span class="badge" id="stripChannel">@sese_channel</span>
+  <span class="badge" id="stripSubs">订阅 —</span>
+  <span class="badge" id="stripToday">今日 —</span>
+  <span class="badge" id="stripPending">待审 —</span>
+  <span class="badge" id="stripScheduled">排期 —</span>
+  <span class="badge" id="stripNext">下一条 —</span>
+  <span class="badge" id="stripCron">cron —</span>
+  <span class="spacer"></span>
+  <span class="tg-strip-note" id="stripNote">镜像同步 —</span>
+</section>
+
+<main class="layout tg-layout">
+  <aside class="sidebar">
+    <div class="sidebar-head">
+      <div class="sidebar-title">
+        <h2>TG 内容</h2>
       </div>
-      <div class="tg-dash-bar">
-        <span class="badge" id="dashChannel">频道 —</span>
-        <span class="badge" id="dashSubs">订阅 —</span>
-        <span class="badge" id="dashServerTime">服务器 —</span>
-        <span class="badge" id="dashCron">cron —</span>
-        <span class="badge" id="dashPaused">排期 —</span>
-        <span class="badge" id="dashSync">同步 —</span>
+      <nav class="segmented cols-5" id="tabs" aria-label="TG 分区">
+        <button data-tab="pending" class="seg active">待审 <b id="c-pending">0</b></button>
+        <button data-tab="today" class="seg">今日已发 <b id="c-today">0</b></button>
+        <button data-tab="timeline" class="seg">排期 <b id="c-scheduled">0</b></button>
+        <button data-tab="sources" class="seg">来源 <b id="c-sources">0</b></button>
+        <button data-tab="health" class="seg">健康</button>
+      </nav>
+      <div class="search-wrap" id="tgSearchWrap">
+        <span class="search-icon" aria-hidden="true">⌕</span>
+        <input id="tgSearch" class="search" type="search" placeholder="搜索正文 / 来源 / 标签">
       </div>
-      <div class="stat-grid" id="dashStats"></div>
     </div>
-    <div class="tg-dash-grid">
-      <div class="panel">
-        <div class="panel-head">
-          <h2>今日已发</h2>
-          <span class="hint" id="dashTodayHint"></span>
-        </div>
-        <div class="tbl-wrap">
-          <table class="tbl">
-            <thead><tr><th>时间</th><th>源</th><th>封面</th><th>内容</th><th>播放</th><th>频道</th></tr></thead>
-            <tbody id="dashTodayBody"></tbody>
-          </table>
-        </div>
-        <div id="dashTodayEmpty" class="hint hidden">今日暂无已发布内容</div>
-      </div>
-      <div class="panel">
-        <div class="panel-head">
-          <h2>排期时间线</h2>
-          <span class="hint" id="dashTimelineHint"></span>
-        </div>
-        <div id="dashTimeline" class="tg-dash-list"></div>
-      </div>
-      <div class="panel tg-dash-wide">
-        <div class="panel-head">
-          <h2>各源统计</h2>
-          <span class="hint" id="dashSourcesHint"></span>
-        </div>
-        <div class="tbl-wrap">
-          <table class="tbl">
-            <thead><tr><th>源</th><th>状态</th><th>总</th><th>待审</th><th>排期</th><th>已发</th><th>拒绝</th><th>今日</th><th>播放(均/高)</th><th>最近扫描</th><th>最近入库 / 错误</th></tr></thead>
-            <tbody id="dashSourcesBody"></tbody>
-          </table>
-        </div>
-      </div>
-      <div class="panel tg-dash-wide">
-        <div class="panel-head">
-          <h2>服务器健康</h2>
-          <span class="hint" id="dashHealthHint"></span>
-        </div>
-        <div id="dashHealth"></div>
-      </div>
+    <div id="tgList" class="list"></div>
+  </aside>
+
+  <div class="resizer" id="resizer" title="拖动调整宽度，双击复位"></div>
+
+  <section class="detail">
+    <div class="detail-inner">
+      <div class="detail-scroll" id="tgRight"></div>
     </div>
   </section>
-  <div class="merged-grid">
-    <section class="stack">
-      <div class="panel">
-        <div class="panel-head">
-          <h2>TG 源频道搬运</h2>
-          <span class="hint" id="tgTaskHint">采集任务空闲</span>
-        </div>
-        <div class="form-row">
-          <button class="btn primary" id="btnCollect" title="采集全部启用源频道的增量内容">采集最新</button>
-          <button class="btn ghost" id="btnBackfill" title="忽略已采位置，往前回填最近 50 条（只收图片）">回填图片50</button>
-          <button class="btn ghost" id="btnBulkApprove" title="把所有待审帖标记为已通过">全部通过</button>
-          <button class="btn ghost" id="btnBulkSchedule" title="把待审/已通过帖按间隔自动排期">批量排期</button>
-          <button class="btn ghost" id="btnPublishDue" title="发布所有到期的排期帖子">发布到期</button>
-          <button class="btn ghost" id="btnRefresh">刷新</button>
-        </div>
-        <div class="form-row">
-          <input class="input w-260" id="srcChannel" placeholder="@源频道 或 t.me 链接">
-          <input class="input narrow" id="srcName" placeholder="备注名">
-          <button class="btn ghost small" id="btnAddSource">添加来源</button>
-        </div>
-        <div id="srcList" class="row-list"></div>
-      </div>
-
-      <div class="panel">
-        <div class="tabs" id="tabs">
-          <button class="tab m-tab active" data-status="pending">待审 <b id="c-pending">0</b></button>
-          <button class="tab m-tab" data-status="approved">已通过 <b id="c-approved">0</b></button>
-          <button class="tab m-tab" data-status="scheduled">排期 <b id="c-scheduled">0</b></button>
-          <button class="tab m-tab" data-status="published">已发布 <b id="c-published">0</b></button>
-          <button class="tab m-tab" data-status="failed">失败 <b id="c-failed">0</b></button>
-          <button class="tab m-tab" data-status="rejected">已跳过 <b id="c-rejected">0</b></button>
-          <button class="tab m-tab" data-status="all">全部 <b id="c-all">0</b></button>
-        </div>
-        <div class="search-wrap">
-          <span class="search-icon" aria-hidden="true">⌕</span>
-          <input id="tgSearch" class="search" type="search" placeholder="搜索正文 / 来源 / 标签">
-        </div>
-        <div id="tgList" class="m-list"></div>
-        <div id="tgEmpty" class="m-empty hidden">暂无内容，先添加源频道并点击「采集最新」。</div>
-      </div>
-    </section>
-
-    <aside class="stack">
-      <div class="panel">
-        <div class="panel-head">
-          <h2>概览</h2>
-          <span class="hint" id="tgCfgHint"></span>
-        </div>
-        <div class="stat-grid" id="tgStats"></div>
-        <div class="kv" id="tgCfg"></div>
-      </div>
-
-      <div class="panel">
-        <div class="panel-head">
-          <h2>帖子详情</h2>
-          <span class="hint" id="detailHint">点左侧卡片查看</span>
-        </div>
-        <div id="tgDetail" class="hidden">
-          <div class="post-head">
-            <div class="post-badges"><span class="badge" id="dStatus">-</span><span class="badge" id="dSource">-</span></div>
-            <h3 class="post-title" id="dTitle">帖子</h3>
-            <div class="post-meta" id="dMeta"></div>
-          </div>
-          <div class="tg-media-grid" id="dMedia"></div>
-          <div class="field">
-            <span>正文（发布时自动追加签名 / 广告 / 带 start 的网站链接）</span>
-            <textarea class="ta sm" id="dCaption" rows="5"></textarea>
-          </div>
-          <div class="fields">
-            <div class="field">
-              <span>标签</span>
-              <input class="input" id="dTags" placeholder="用逗号分隔">
-            </div>
-            <div class="field">
-              <span>排期时间</span>
-              <input class="input" id="dSchedule" type="datetime-local">
-            </div>
-          </div>
-          <div class="preview-box tg-preview-text" id="dPreview"></div>
-          <div class="err-text hidden" id="dError"></div>
-          <div class="tg-detail-actions">
-            <button class="btn primary small" id="btnApprove">通过</button>
-            <button class="btn ghost small" id="btnSave">保存修改</button>
-            <button class="btn ghost small" id="btnSchedule">排期</button>
-            <button class="btn ghost small" id="btnPublish">立即发布</button>
-            <button class="btn danger small" id="btnReject">跳过</button>
-            <button class="btn ghost small" id="btnReset">重置待审</button>
-          </div>
-        </div>
-      </div>
-    </aside>
-  </div>
 </main>
+
 <div id="tgToast" class="toast hidden"></div>
 <script src="/tg.js"></script>
 </body>

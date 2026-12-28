@@ -1,15 +1,15 @@
-/* TG 搬运审核台：纯 API + 既有样式类，不写内联样式。 */
+/* TG 搬运控制台：顶部状态条 + 左列表 + 右详情（单屏工作台，禁止内联样式）。 */
 (() => {
   const state = {
-    status: "pending",
+    tab: "pending",
     selected: null,
-    post: null,
+    selectedSource: null,
+    posts: [],
+    dash: null,
     counts: {},
-    task: {},
-    timer: null,
-    remoteTimer: null,
-    dashboard: null,
+    config: {},
     serverOffset: 0,
+    refreshTimer: null,
   };
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({
@@ -29,154 +29,11 @@
     toast._t = setTimeout(() => el.classList.add("hidden"), 3200);
   }
 
-  function hint(msg) {
-    $("tgHint").textContent = msg;
-  }
-
   async function api(path, opts) {
     const r = await fetch(path, Object.assign({ headers: { "Content-Type": "application/json" } }, opts || {}));
     const j = await r.json().catch(() => ({ ok: false, error: "bad json" }));
     if (!r.ok || j.ok === false) throw new Error(j.error || ("HTTP " + r.status));
     return j;
-  }
-
-  function fmtCounts(c) {
-    for (const k of ["pending", "approved", "scheduled", "published", "failed", "rejected", "all"]) {
-      const el = $("c-" + k);
-      if (el) el.textContent = c[k] ?? 0;
-    }
-  }
-
-  function renderState(j) {
-    state.counts = j.counts || {};
-    state.task = j.task || {};
-    fmtCounts(state.counts);
-    const st = j.stats || {};
-    $("tgStats").innerHTML = `
-      <div class="stat"><span>待审</span><b>${j.counts.pending ?? 0}</b></div>
-      <div class="stat"><span>已发布</span><b>${j.counts.published ?? 0}</b></div>
-      <div class="stat"><span>到期排期</span><b>${j.due_count ?? 0}</b></div>
-      <div class="stat"><span>点击 / 注册</span><b>${st.clicks ?? 0} / ${st.registers ?? 0}</b></div>`;
-    const c = j.config || {};
-    const rows = [
-      ["目标频道", c.channel_username ? "@" + c.channel_username : (c.channel_id_set ? "已配置 ID" : "未配置")],
-      ["Bot Token", c.bot_token_set ? "已配置" : "未配置"],
-      ["采集 API", c.api_configured ? "已配置" : "未配置"],
-      ["网站", c.website_url || "未配置"],
-      ["转化率", (st.click_to_register_pct ?? 0) + "%"],
-    ];
-    $("tgCfg").innerHTML = rows.map(([k, v]) =>
-      `<div><span>${esc(k)}</span> <b>${esc(v)}</b></div>`).join("");
-    $("tgCfgHint").textContent = `${(j.sources || []).length} 个来源`;
-    if (c.remote_view) {
-      $("tgHint").textContent = c.remote_error
-        ? `服务器托管中（同步失败：${c.remote_error}）`
-        : `服务器托管中 · 只读镜像 ${c.remote_updated_at || ""}`;
-      if (!state.remoteTimer) state.remoteTimer = setInterval(() => refresh(), 15000);
-    }
-    const running = state.task.running;
-    $("tgTaskHint").textContent = running
-      ? `采集运行中（${state.task.started_at || ""}）`
-      : (state.task.error ? "上次任务失败：" + state.task.error : "采集任务空闲");
-    $("btnCollect").disabled = !!running;
-    $("btnCollect").textContent = running ? "采集中…" : "采集最新";
-
-    const src = $("srcList");
-    src.innerHTML = (j.sources || []).map((s) => `
-      <div class="row-item">
-        <div class="row-main">
-          <b>${esc(s.channel)}</b> <span class="muted">${esc(s.name || "")}</span>
-          <div class="muted">上次 ${esc(s.last_scanned_at || "-")} · last_msg_id=${s.last_msg_id || 0}${s.last_error ? " · " + esc(s.last_error) : ""}</div>
-        </div>
-        <button class="btn ghost small" data-del-src="${esc(s.channel)}">删除</button>
-      </div>`).join("");
-    src.querySelectorAll("[data-del-src]").forEach((b) => b.addEventListener("click", async () => {
-      if (!confirm("删除来源 " + b.dataset.delSrc + "？已入库帖子不受影响")) return;
-      try { await api("/api/tg/sources/delete", { method: "POST", body: JSON.stringify({ channel: b.dataset.delSrc }) }); toast("已删除来源"); await refresh(); }
-      catch (e) { toast(e.message, true); }
-    }));
-  }
-
-  function renderList(posts) {
-    const list = $("tgList");
-    $("tgEmpty").classList.toggle("hidden", posts.length > 0);
-    list.innerHTML = posts.map((p) => {
-      const thumb = p.thumb_url
-        ? `<div class="thumb"><img src="${esc(p.thumb_url)}" alt="" loading="lazy"></div>`
-        : `<div class="thumb"><span class="none">无图</span></div>`;
-      const cap = (p.caption || "（无正文）").slice(0, 80);
-      const active = state.selected === p.id ? " active" : "";
-      return `<div class="card${active}" data-id="${p.id}">
-        ${thumb}
-        <div class="card-body">
-          <div class="t">${esc(cap)}</div>
-          <div class="m"><span>#${p.id}</span><span>${esc(p.source_channel)}</span><span>${p.media_count} 媒体</span><span>👁 ${p.views || 0}</span></div>
-          <div class="m"><span class="badge">${esc(STATUS_LABEL[p.status] || p.status)}</span><span>${esc(p.created_at || "")}</span></div>
-        </div>
-        <div class="card-actions"></div>
-      </div>`;
-    }).join("");
-    list.querySelectorAll(".card").forEach((el) => el.addEventListener("click", () => selectPost(+el.dataset.id)));
-  }
-
-  function previewText(caption) {
-    const c = $("tgCfg");
-    const text = (caption || "").trim();
-    return text + "\n\n（发布时自动追加固定签名 / 广告文案 / 带 start 参数的网站链接）";
-  }
-
-  function renderDetail(p) {
-    state.post = p;
-    $("tgDetail").classList.remove("hidden");
-    $("detailHint").textContent = `#${p.id} · ${STATUS_LABEL[p.status] || p.status}`;
-    $("dStatus").textContent = STATUS_LABEL[p.status] || p.status;
-    $("dSource").textContent = p.source_channel || "-";
-    $("dTitle").textContent = (p.caption || "（无正文）").split("\n")[0].slice(0, 60) || "（无正文）";
-    $("dMeta").textContent = `创建 ${p.created_at || "-"} · ${p.media_count} 媒体` +
-      (p.published_at ? ` · 发布 ${p.published_at}` : "") +
-      (p.scheduled_at ? ` · 排期 ${p.scheduled_at}` : "");
-    $("dMedia").innerHTML = (p.media || []).map((m) => {
-      const src = m.kind === "video" ? m.url : (m.thumb_url || m.url);
-      if (m.kind === "video" && m.url) return `<a class="tg-media-tile" href="${esc(m.url)}" target="_blank" rel="noopener"><video src="${esc(m.url)}" preload="metadata"></video></a>`;
-      const img = m.thumb_url || m.url;
-      const href = m.url || p.source_url || img || "#";
-      if (img) return `<a class="tg-media-tile" href="${esc(href)}" target="_blank" rel="noopener"><img src="${esc(img)}" alt="" loading="lazy"></a>`;
-      return `<a class="tg-media-tile" href="${esc(href)}" target="_blank" rel="noopener"><span class="none">视频</span></a>`;
-    }).join("");
-    $("dCaption").value = p.caption || "";
-    $("dTags").value = p.tags || "";
-    $("dSchedule").value = (p.scheduled_at || "").replace(" ", "T").slice(0, 16);
-    $("dPreview").textContent = previewText(p.caption);
-    const err = $("dError");
-    err.textContent = p.last_error || "";
-    err.classList.toggle("hidden", !p.last_error);
-    const disabled = p.status === "published" || p.status === "publishing";
-    ["btnApprove", "btnSave", "btnSchedule", "btnPublish", "btnReject", "btnReset"].forEach((id) => {
-      $(id).disabled = false;
-    });
-    if (p.status !== "rejected") $("btnReject").disabled = false;
-  }
-
-  async function selectPost(id) {
-    state.selected = id;
-    document.querySelectorAll("#tgList .card").forEach((el) => el.classList.toggle("active", +el.dataset.id === id));
-    try {
-      const j = await api(`/api/tg/posts/${id}`);
-      renderDetail(j.post);
-    } catch (e) { toast(e.message, true); }
-  }
-
-  async function loadList() {
-    const q = encodeURIComponent($("tgSearch").value.trim());
-    const j = await api(`/api/tg/posts?status=${encodeURIComponent(state.status)}&q=${q}&limit=200`);
-    fmtCounts(j.counts);
-    renderList(j.posts || []);
-    if (state.selected && !(j.posts || []).some((p) => p.id === state.selected)) {
-      state.selected = null;
-      state.post = null;
-      $("tgDetail").classList.add("hidden");
-      $("detailHint").textContent = "点左侧卡片查看";
-    }
   }
 
   function parseServerTime(s) {
@@ -188,223 +45,382 @@
   function countdownText(target) {
     const t = parseServerTime(target);
     if (!t) return "";
-    let sec = Math.floor((t - serverNow()) / 1000);
+    const sec = Math.floor((t - serverNow()) / 1000);
     if (sec <= 0) return "即将发布";
     const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
-    return `还有 ${h ? h + "h " : ""}${m}m ${String(s).padStart(2, "0")}s`;
+    return `${h ? h + "h " : ""}${m}m ${String(s).padStart(2, "0")}s`;
   }
-  function thumbBox(p) {
-    if (p.thumb_url) return `<div class="tg-dash-thumb"><img src="${esc(p.thumb_url)}" alt="" loading="lazy"></div>`;
-    return `<div class="tg-dash-thumb"><span class="none">${esc(p.media_kind || "无图")}</span></div>`;
+  function fmtHM(s) { return String(s || "").slice(11, 16) || "—"; }
+  function fmtDT(s) { return String(s || "").slice(5, 16) || "—"; }
+  function firstLine(t) { return String(t || "").split("\n")[0] || "（无正文）"; }
+
+  function thumbHtml(p, cls = "thumb") {
+    if (p.thumb_url) return `<div class="${cls}"><img src="${esc(p.thumb_url)}" alt="" loading="lazy"></div>`;
+    return `<div class="${cls}"><span class="none">${esc(p.media_kind || "无图")}</span></div>`;
   }
-  function renderDash(d) {
-    state.dashboard = d;
-    const srv = parseServerTime(d.server_time);
-    if (srv) state.serverOffset = srv - Date.now();
-    const h = d.health || {}, r = d.remote || {};
-    $("dashMeta").textContent = `今日 ${d.today || ""} · 镜像更新 ${r.updated_at || "-"}${r.error ? " · " + r.error : ""}`;
-    $("dashChannel").textContent = `频道 ${d.channel ? "@" + d.channel : (state.channel || "")}`;
-    $("dashSubs").textContent = `订阅 ${h.subscribers == null ? "—" : h.subscribers}`;
-    $("dashServerTime").textContent = `服务器 ${String(d.server_time || "").slice(5, 16) || "—"}`;
-    const cronEl = $("dashCron");
-    if (!h.cron_active) { cronEl.className = "badge warn"; cronEl.textContent = "cron 未知"; }
-    else if (h.cron_active === "active" && h.cron_file !== false) { cronEl.className = "badge ok"; cronEl.textContent = "cron 正常"; }
-    else { cronEl.className = "badge bad"; cronEl.textContent = "cron 异常"; }
-    const pEl = $("dashPaused");
-    pEl.className = "badge " + (d.schedule_paused ? "warn" : "ok");
-    pEl.textContent = d.schedule_paused ? "排期已暂停" : "排期正常";
-    const syncEl = $("dashSync");
-    syncEl.className = "badge " + (r.ok ? "ok" : "bad");
-    syncEl.textContent = `同步 ${r.sync_at ? String(r.sync_at).slice(11, 19) : "—"}`;
-    const next = d.next_scheduled_at || "";
-    const remaining = d.today_remaining == null ? "不限" : d.today_remaining;
-    $("dashStats").innerHTML = `
-      <div class="stat"><span>今日已发</span><b>${d.published_today ?? 0}/${d.max_per_day || "∞"}</b></div>
-      <div class="stat"><span>今日剩余</span><b>${remaining}</b></div>
-      <div class="stat"><span>待审</span><b>${d.counts.pending ?? 0}</b></div>
-      <div class="stat"><span>排期</span><b>${d.counts.scheduled ?? 0}</b></div>
-      <div class="stat"><span>失败 / 跳过</span><b>${d.counts.failed ?? 0} / ${d.counts.rejected ?? 0}</b></div>
-      <div class="stat"><span>下一条</span><b id="dashNextTime">${next ? esc(String(next).slice(11, 16)) : "—"}</b></div>
-      <div class="stat"><span>倒计时</span><b id="dashNextCount">—</b></div>
-      <div class="stat"><span>发布间隔</span><b>${d.gap_minutes ?? "—"} 分钟</b></div>`;
-    const rows = d.today_published || [];
-    $("dashTodayBody").innerHTML = rows.map((p) => `<tr>
-      <td>${esc(String(p.published_at || "").slice(11, 16))}</td>
-      <td>${esc(p.source_channel || "")}</td>
-      <td>${thumbBox(p)}</td>
-      <td><div>${esc(p.title || "")}</div><div class="muted">#${p.id} · ${esc(p.media_kind || "")} · ${p.media_count || 0} 媒体</div></td>
-      <td>👁 ${p.views || 0}</td>
-      <td>${p.published_url ? `<a class="btn ghost small" href="${esc(p.published_url)}" target="_blank" rel="noopener">查看</a>` : "-"}</td>
-    </tr>`).join("");
-    $("dashTodayEmpty").classList.toggle("hidden", rows.length > 0);
-    $("dashTodayHint").textContent = `${rows.length} 条`;
-    const sched = d.scheduled || [];
-    const queue = sched.length ? sched : (d.next_queue || []);
-    $("dashTimelineHint").textContent = sched.length ? (sched.length + " 条已排期") : ("无排期 · 待审优先 " + queue.length + " 条");
-    $("dashTimeline").innerHTML = queue.length ? queue.map((p) => {
-      const when = p.scheduled_at ? String(p.scheduled_at).slice(5, 16) : "待排期";
-      return `<div class="tg-dash-item">${thumbBox(p)}
-        <div class="tg-dash-item-main">
-          <div class="tg-dash-item-title">${esc(p.title || "")}</div>
-          <div class="muted">${esc(when)} · ${esc(p.source_channel || "")} · #${p.id} · 👁 ${p.views || 0}</div>
-        </div>
-        <span class="badge">${esc(p.media_kind || "")}</span></div>`;
-    }).join("") : `<div class="hint">暂无排期或待审内容</div>`;
-    const srcs = d.sources || [];
-    $("dashSourcesHint").textContent = `${srcs.length} 个源`;
-    $("dashSourcesBody").innerHTML = srcs.map((x) => `<tr>
-      <td><b>${esc(x.channel || "")}</b><div class="muted">${esc(x.name || "")}</div></td>
-      <td><span class="badge ${x.enabled ? "ok" : "warn"}">${x.enabled ? "启用" : "停用"}</span></td>
-      <td>${x.total || 0}</td><td>${x.pending || 0}</td><td>${x.scheduled || 0}</td>
-      <td>${x.published || 0}</td><td>${x.rejected || 0}</td><td>${x.today_new || 0}</td>
-      <td>${x.avg_views || 0} / ${x.max_views || 0}</td>
-      <td>${esc(String(x.last_scanned_at || "-").slice(5, 16))}<div class="muted">msg ${x.last_msg_id || 0}</div></td>
-      <td><div>${esc(x.last_title || "-")}</div>${x.last_error ? `<div class="err-text">${esc(x.last_error)}</div>` : ""}</td>
-    </tr>`).join("") || `<tr><td colspan="11" class="muted">暂无源数据</td></tr>`;
-    const nx = h.next || {};
-    const runs = (h.recent_runs || []).slice(0, 5).map((x) =>
-      `${x.finished_at || x.started_at || ""} ${x.kind || ""} ok=${x.ok} ${String(x.detail || "").slice(0, 140)}`).join("\n");
-    const logs = (h.cron_log_tail || []).slice(-6).join("\n");
-    $("dashHealthHint").textContent = h.server_time ? ("服务器 " + h.server_time) : "";
-    $("dashHealth").innerHTML = `
-      <div class="tg-dash-health-grid">
-        <div class="tg-dash-kv">服务器时间 <b>${esc(h.server_time || "—")}</b></div>
-        <div class="tg-dash-kv">频道订阅 <b>${h.subscribers == null ? "—" : h.subscribers}</b></div>
-        <div class="tg-dash-kv">排期状态 <b>${d.schedule_paused ? "已暂停" : "正常"}</b></div>
-        <div class="tg-dash-kv">cron <b>${esc(h.cron_active || "未知")}${h.cron_file === false ? "（缺 crontab）" : ""}</b></div>
-        <div class="tg-dash-kv">下次 tick <b>${esc(String(nx.tick || "—").slice(11, 16))}</b></div>
-        <div class="tg-dash-kv">明日采集 <b>${esc(String(nx.collect || "—").slice(11, 16))}</b></div>
-        <div class="tg-dash-kv">明日备份 <b>${esc(String(nx.backup || "—").slice(11, 16))}</b></div>
-        <div class="tg-dash-kv">明日健康检查 <b>${esc(String(nx.health || "—").slice(11, 16))}</b></div>
+
+  function renderStrip() {
+    const d = state.dash || {};
+    const h = d.health || {};
+    const r = d.remote || {};
+    $("stripChannel").textContent = d.channel ? "@" + d.channel : (state.config.channel_username || "频道");
+    $("stripSubs").textContent = `订阅 ${h.subscribers == null ? "—" : h.subscribers}`;
+    $("stripToday").textContent = `今日 ${d.published_today ?? 0}/${d.max_per_day || "∞"}`;
+    $("stripPending").textContent = `待审 ${d.counts?.pending ?? 0}`;
+    $("stripScheduled").textContent = `排期 ${d.counts?.scheduled ?? 0}`;
+    const paused = !!d.schedule_paused;
+    const limitHit = d.max_per_day && (d.published_today ?? 0) >= d.max_per_day;
+    let nextEl = $("stripNext");
+    if (paused) { nextEl.textContent = "排期已暂停"; nextEl.className = "badge warn"; }
+    else if (d.next_scheduled_at) {
+      nextEl.textContent = `下一条 ${fmtHM(d.next_scheduled_at)} · ${countdownText(d.next_scheduled_at)}`;
+      nextEl.className = "badge lake";
+    } else if (limitHit) { nextEl.textContent = "今日已达上限"; nextEl.className = "badge warn"; }
+    else { nextEl.textContent = "等待排期"; nextEl.className = "badge"; }
+    const cronEl = $("stripCron");
+    if (!h.cron_active) { cronEl.textContent = "cron 未知"; cronEl.className = "badge warn"; }
+    else if (h.cron_active === "active" && h.cron_file !== false) { cronEl.textContent = "cron 正常"; cronEl.className = "badge ok"; }
+    else { cronEl.textContent = "cron 异常"; cronEl.className = "badge bad"; }
+    $("stripNote").textContent = r.error ? `同步异常：${r.error}` : `托管镜像 · 更新 ${r.updated_at ? String(r.updated_at).slice(5, 19) : "—"}`;
+    $("tgHint").textContent = r.ok ? "服务器托管中（只读）" : "镜像同步异常";
+  }
+
+  function renderTabs() {
+    const d = state.dash || {};
+    $("c-pending").textContent = d.counts?.pending ?? 0;
+    $("c-today").textContent = (d.today_published || []).length;
+    $("c-scheduled").textContent = d.counts?.scheduled ?? 0;
+    $("c-sources").textContent = (d.sources || []).length;
+    document.querySelectorAll("#tabs .seg").forEach((b) => b.classList.toggle("active", b.dataset.tab === state.tab));
+    $("tgSearchWrap").classList.toggle("hidden", state.tab === "sources" || state.tab === "health");
+  }
+
+  function filteredPosts() {
+    const q = ($("tgSearch").value || "").trim().toLowerCase();
+    if (!q) return state.posts;
+    return state.posts.filter((p) => (String(p.caption || "") + " " + String(p.source_channel || "") + " " + String(p.tags || "")).toLowerCase().includes(q));
+  }
+
+  function postCard(p, extra = "") {
+    const active = state.selected === p.id ? " active" : "";
+    const when = p.scheduled_at ? fmtDT(p.scheduled_at) : (p.published_at ? fmtHM(p.published_at) : "");
+    return `<div class="card${active}" data-id="${p.id}">
+      ${thumbHtml(p)}
+      <div class="card-body">
+        <div class="t">${esc(firstLine(p.caption).slice(0, 90))}</div>
+        <div class="m"><span>#${p.id}</span><span>${esc(p.source_channel)}</span><span>👁 ${p.views || 0}</span>${when ? `<span>${esc(when)}</span>` : ""}${extra}</div>
       </div>
-      <div class="hint">最近任务</div>
-      <div class="tg-dash-log">${esc(runs || "暂无")}</div>
-      <div class="hint">cron.log 尾部</div>
-      <div class="tg-dash-log">${esc(logs || "暂无")}</div>`;
-    updateCountdowns();
+      <div class="card-actions"></div>
+    </div>`;
   }
-  function updateCountdowns() {
-    const d = state.dashboard;
-    if (!d) return;
-    const el = $("dashNextCount");
-    if (!el) return;
-    if (d.next_scheduled_at) el.textContent = countdownText(d.next_scheduled_at);
-    else if (d.schedule_paused) el.textContent = "已暂停";
-    else if (d.max_per_day && d.published_today >= d.max_per_day) el.textContent = "今日已达上限";
-    else el.textContent = "等待排期";
-  }
-  async function loadDashboard() {
-    try {
-      const d = await api("/api/tg/dashboard");
-      renderDash(d);
-    } catch (e) {
-      $("dashMeta").textContent = "看板加载失败：" + e.message;
+
+  function renderList() {
+    const list = $("tgList");
+    const d = state.dash || {};
+    if (state.tab === "pending" || state.tab === "today" || state.tab === "timeline") {
+      const items = state.tab === "pending" ? filteredPosts() : state.posts;
+      list.innerHTML = items.map((p) => postCard(p, state.tab === "today" ? `<span class="badge">${esc(p.media_kind || "")}</span>` : "")).join("")
+        || `<div class="m-empty">暂无内容</div>`;
+      list.querySelectorAll(".card").forEach((el) => el.addEventListener("click", () => selectPost(+el.dataset.id)));
+      return;
     }
+    if (state.tab === "sources") {
+      const srcs = d.sources || [];
+      list.innerHTML = srcs.map((x) => `<div class="row-item tg-row-btn${state.selectedSource === x.channel ? " active" : ""}" data-ch="${esc(x.channel)}">
+        <div class="row-main">
+          <b>${esc(x.channel)}</b> <span class="badge ${x.enabled ? "ok" : "warn"}">${x.enabled ? "启用" : "停用"}</span>
+          <div class="muted">${esc(x.name || "")} · 总 ${x.total || 0} · 待审 ${x.pending || 0} · 已发 ${x.published || 0}</div>
+          <div class="muted">👁 均 ${x.avg_views || 0} / 高 ${x.max_views || 0} · 今日 +${x.today_new || 0}</div>
+        </div>
+      </div>`).join("") || `<div class="m-empty">暂无源</div>`;
+      list.querySelectorAll("[data-ch]").forEach((el) => el.addEventListener("click", () => {
+        state.selectedSource = el.dataset.ch;
+        renderList();
+        renderRight();
+      }));
+      return;
+    }
+    const h = d.health || {};
+    const nx = h.next || {};
+    list.innerHTML = `
+      <div class="row-item"><div class="row-main"><b>服务器</b><div class="muted">${esc(h.server_time || "—")} · 订阅 ${h.subscribers == null ? "—" : h.subscribers}</div></div></div>
+      <div class="row-item"><div class="row-main"><b>cron</b><div class="muted">${esc(h.cron_active || "未知")}${h.cron_file === false ? " · 缺 crontab" : ""} · 下次 tick ${esc(fmtHM(nx.tick))}</div></div></div>
+      <div class="row-item"><div class="row-main"><b>每日任务</b><div class="muted">采集 ${esc(fmtHM(nx.collect))} · 备份 ${esc(fmtHM(nx.backup))} · 健康 ${esc(fmtHM(nx.health))}</div></div></div>
+      <div class="row-item"><div class="row-main"><b>最近任务</b><div class="muted">${(h.recent_runs || []).length} 条记录</div></div></div>`;
+  }
+
+  function renderOverview() {
+    const d = state.dash || {};
+    const h = d.health || {};
+    const srcs = d.sources || [];
+    $("tgRight").innerHTML = `
+      <div class="post-head">
+        <div class="post-badges">
+          <span class="badge ok">${esc(d.channel ? "@" + d.channel : "频道")}</span>
+          <span class="badge ${d.schedule_paused ? "warn" : "ok"}">${d.schedule_paused ? "排期暂停" : "自动排期中"}</span>
+        </div>
+        <h2 class="post-title">TG 搬运工作台</h2>
+        <div class="post-meta">今日 ${esc(d.today || "—")} · 订阅 ${h.subscribers == null ? "—" : h.subscribers} · 间隔 ${d.gap_minutes ?? "—"} 分钟 · 窗口 ${esc((d.window || []).join("–") || "全天")}</div>
+      </div>
+      <div class="card-block">
+        <div class="card-head"><h3>今日概览</h3><span class="card-hint">${(d.scheduled || []).length ? "已有排期" : "暂无排期，按播放量优先"}</span></div>
+        <div class="stat-grid">
+          <div class="stat"><span>今日已发</span><b>${d.published_today ?? 0}/${d.max_per_day || "∞"}</b></div>
+          <div class="stat"><span>今日剩余</span><b>${d.today_remaining == null ? "不限" : d.today_remaining}</b></div>
+          <div class="stat"><span>待审</span><b>${d.counts?.pending ?? 0}</b></div>
+          <div class="stat"><span>排期</span><b>${d.counts?.scheduled ?? 0}</b></div>
+          <div class="stat"><span>失败 / 跳过</span><b>${d.counts?.failed ?? 0} / ${d.counts?.rejected ?? 0}</b></div>
+          <div class="stat"><span>下一条</span><b>${d.next_scheduled_at ? esc(fmtHM(d.next_scheduled_at)) : "—"}</b></div>
+        </div>
+      </div>
+      <div class="card-block">
+        <div class="card-head"><h3>各源</h3><span class="card-hint">${srcs.length} 个源</span></div>
+        <div class="kv">${srcs.map((x) => `<div><span>${esc(x.channel)}</span> <b>总 ${x.total || 0} · 待审 ${x.pending || 0} · 已发 ${x.published || 0} · 今日 +${x.today_new || 0}</b></div>`).join("") || "<div>暂无源</div>"}</div>
+      </div>
+      <div class="card-block">
+        <div class="card-head"><h3>服务器</h3><span class="card-hint">${h.cron_active === "active" ? "cron 正常" : esc(h.cron_active || "未知")}</span></div>
+        <div class="kv">
+          <div><span>服务器时间</span> <b>${esc(h.server_time || "—")}</b></div>
+          <div><span>下次 tick</span> <b>${esc(fmtHM((h.next || {}).tick))}</b></div>
+          <div><span>每日采集</span> <b>${esc(fmtHM((h.next || {}).collect))}</b></div>
+          <div><span>同步</span> <b>${esc(d.remote?.sync_at || "—")}</b></div>
+        </div>
+      </div>
+      <div class="tg-right-empty">从左侧选择一个帖子查看详情。</div>`;
+  }
+
+  function renderPost(p) {
+    const remote = !!state.config.remote_view;
+    const media = (p.media || []).map((m) => {
+      const img = m.thumb_url || m.url;
+      const href = m.url || p.source_url || img || "#";
+      if (m.kind === "video" && m.url) return `<a class="tg-media-tile" href="${esc(m.url)}" target="_blank" rel="noopener"><video src="${esc(m.url)}" preload="metadata"></video></a>`;
+      if (img) return `<a class="tg-media-tile" href="${esc(href)}" target="_blank" rel="noopener"><img src="${esc(img)}" alt="" loading="lazy"></a>`;
+      return `<a class="tg-media-tile" href="${esc(href)}" target="_blank" rel="noopener"><span class="none">${esc(m.kind || "媒体")}</span></a>`;
+    }).join("");
+    const actions = remote ? "" : `
+      <div class="tg-detail-actions">
+        <button class="btn primary small" data-act="approve">通过</button>
+        <button class="btn ghost small" data-act="save">保存修改</button>
+        <button class="btn ghost small" data-act="publish">立即发布</button>
+        <button class="btn danger small" data-act="reject">跳过</button>
+        <button class="btn ghost small" data-act="reset">重置待审</button>
+      </div>`;
+    $("tgRight").innerHTML = `
+      <div class="post-head">
+        <div class="post-badges">
+          <span class="badge">${esc(STATUS_LABEL[p.status] || p.status)}</span>
+          <span class="badge">${esc(p.source_channel || "")}</span>
+          <span class="badge">👁 ${p.views || 0}</span>
+          ${p.media_kind ? `<span class="badge">${esc(p.media_kind)}</span>` : ""}
+        </div>
+        <h2 class="post-title">${esc(firstLine(p.caption).slice(0, 80))}</h2>
+        <div class="post-meta">#${p.id} · 源消息 ${p.source_msg_id || "-"} · 抓取 ${esc(p.created_at || "-")}${p.scheduled_at ? " · 排期 " + esc(p.scheduled_at) : ""}${p.published_at ? " · 发布 " + esc(p.published_at) : ""}</div>
+      </div>
+      ${media ? `<div class="tg-media-grid">${media}</div>` : ""}
+      ${p.last_error ? `<p class="err-text">${esc(p.last_error)}</p>` : ""}
+      <div class="card-block">
+        <div class="card-head"><h3>正文</h3><span class="card-hint">发布时自动追加签名/广告/网站链接</span></div>
+        <div class="preview-box tg-preview-text">${esc(p.caption || "（无正文）")}</div>
+      </div>
+      <div class="card-block">
+        <div class="card-head"><h3>链接与信息</h3></div>
+        <div class="kv">
+          <div><span>源消息</span> <b>${p.source_url ? `<a href="${esc(p.source_url)}" target="_blank" rel="noopener">${esc(p.source_url)}</a>` : "-"}</b></div>
+          ${p.published_url ? `<div><span>频道帖子</span> <b><a href="${esc(p.published_url)}" target="_blank" rel="noopener">${esc(p.published_url)}</a></b></div>` : ""}
+          <div><span>网站链接</span> <b>${esc((state.config.website_url || "") + "?start=" + (p.start_token || ""))}</b></div>
+          <div><span>标签</span> <b>${esc(p.tags || "-")}</b></div>
+        </div>
+      </div>
+      ${actions}`;
+    if (!remote) bindPostActions(p);
+  }
+
+  function bindPostActions(p) {
+    $("tgRight").querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", async () => {
+      const act = b.dataset.act;
+      try {
+        if (act === "save") {
+          await api(`/api/tg/posts/${p.id}/patch`, { method: "POST", body: JSON.stringify({ caption: p.caption || "", tags: p.tags || "" }) });
+        } else if (act === "publish") {
+          if (!confirm("立即发布这条帖子？")) return;
+          await api(`/api/tg/posts/${p.id}/publish`, { method: "POST", body: JSON.stringify({}) });
+        } else {
+          await api(`/api/tg/posts/${p.id}/${act}`, { method: "POST", body: JSON.stringify({}) });
+        }
+        toast("操作成功");
+        await refresh();
+      } catch (e) { toast(e.message, true); }
+    }));
+  }
+
+  function renderSourceRight() {
+    const srcs = (state.dash || {}).sources || [];
+    const x = srcs.find((s) => s.channel === state.selectedSource) || srcs[0];
+    if (!x) { $("tgRight").innerHTML = `<div class="tg-right-empty">暂无源数据</div>`; return; }
+    $("tgRight").innerHTML = `
+      <div class="post-head">
+        <div class="post-badges">
+          <span class="badge ${x.enabled ? "ok" : "warn"}">${x.enabled ? "启用" : "停用"}</span>
+          <span class="badge">${esc(x.channel || "")}</span>
+        </div>
+        <h2 class="post-title">${esc(x.name || x.channel || "源频道")}</h2>
+        <div class="post-meta">最后扫描 ${esc(x.last_scanned_at || "—")} · last_msg_id ${x.last_msg_id || 0}</div>
+      </div>
+      <div class="card-block">
+        <div class="card-head"><h3>数量统计</h3></div>
+        <div class="stat-grid">
+          <div class="stat"><span>总入库</span><b>${x.total || 0}</b></div>
+          <div class="stat"><span>待审</span><b>${x.pending || 0}</b></div>
+          <div class="stat"><span>排期</span><b>${x.scheduled || 0}</b></div>
+          <div class="stat"><span>已发布</span><b>${x.published || 0}</b></div>
+          <div class="stat"><span>已跳过</span><b>${x.rejected || 0}</b></div>
+          <div class="stat"><span>今日新增</span><b>${x.today_new || 0}</b></div>
+        </div>
+      </div>
+      <div class="card-block">
+        <div class="card-head"><h3>播放量质量</h3></div>
+        <div class="kv">
+          <div><span>平均播放</span> <b>${x.avg_views || 0}</b></div>
+          <div><span>最高播放</span> <b>${x.max_views || 0}</b></div>
+          <div><span>最近入库</span> <b>${esc(x.last_title || "-")}</b></div>
+        </div>
+      </div>
+      ${x.last_error ? `<div class="card-block"><div class="card-head"><h3>上次错误</h3></div><p class="err-text">${esc(x.last_error)}</p></div>` : ""}`;
+  }
+
+  function renderHealthRight() {
+    const d = state.dash || {};
+    const h = d.health || {};
+    const nx = h.next || {};
+    const runs = (h.recent_runs || []).map((x) => `${x.finished_at || x.started_at || ""}  ${x.kind || ""}  ok=${x.ok}  ${String(x.detail || "").slice(0, 160)}`).join("\n") || "暂无";
+    const logs = (h.cron_log_tail || []).slice(-6).join("\n") || "暂无";
+    $("tgRight").innerHTML = `
+      <div class="post-head">
+        <div class="post-badges">
+          <span class="badge ${h.cron_active === "active" ? "ok" : "bad"}">cron ${esc(h.cron_active || "未知")}</span>
+          <span class="badge ${d.schedule_paused ? "warn" : "ok"}">${d.schedule_paused ? "排期已暂停" : "排期正常"}</span>
+        </div>
+        <h2 class="post-title">服务器健康</h2>
+        <div class="post-meta">${esc(h.server_time || "—")} · 订阅 ${h.subscribers == null ? "—" : h.subscribers} · 镜像 ${esc(d.remote?.updated_at || "—")}</div>
+      </div>
+      <div class="card-block">
+        <div class="card-head"><h3>计划任务</h3></div>
+        <div class="kv">
+          <div><span>下次 tick</span> <b>${esc(nx.tick || "—")}</b></div>
+          <div><span>每日采集</span> <b>${esc(nx.collect || "—")}</b></div>
+          <div><span>每日备份</span> <b>${esc(nx.backup || "—")}</b></div>
+          <div><span>每日健康</span> <b>${esc(nx.health || "—")}</b></div>
+          <div><span>同步时间</span> <b>${esc(d.remote?.sync_at || "—")}</b></div>
+        </div>
+      </div>
+      <div class="card-block">
+        <div class="card-head"><h3>最近任务</h3></div>
+        <div class="tg-dash-log">${esc(runs)}</div>
+      </div>
+      <div class="card-block">
+        <div class="card-head"><h3>cron.log</h3></div>
+        <div class="tg-dash-log">${esc(logs)}</div>
+      </div>`;
+  }
+
+  function renderRight() {
+    if (state.tab === "health") return renderHealthRight();
+    if (state.tab === "sources") return renderSourceRight();
+    if (state.selected) {
+      const p = state.posts.find((x) => x.id === state.selected);
+      if (p) return renderPost(p);
+      api(`/api/tg/posts/${state.selected}`).then((j) => renderPost(j.post)).catch(() => renderOverview());
+      return;
+    }
+    renderOverview();
+  }
+
+  async function selectPost(id) {
+    state.selected = id;
+    renderList();
+    let p = state.posts.find((x) => x.id === id);
+    if (!p) {
+      try { p = (await api(`/api/tg/posts/${id}`)).post; } catch (e) { toast(e.message, true); return; }
+    }
+    renderPost(p);
+  }
+
+  async function loadList() {
+    if (state.tab === "pending") {
+      const q = encodeURIComponent(($("tgSearch").value || "").trim());
+      const j = await api(`/api/tg/posts?status=pending&q=${q}&limit=200`);
+      state.posts = j.posts || [];
+    } else if (state.tab === "today") {
+      state.posts = (state.dash?.today_published || []).slice();
+    } else if (state.tab === "timeline") {
+      const d = state.dash || {};
+      state.posts = (d.scheduled && d.scheduled.length ? d.scheduled : (d.next_queue || [])).slice();
+    }
+    renderList();
   }
 
   async function refresh() {
     try {
-      const j = await api("/api/tg/state");
-      state.channel = (j.config || {}).channel_username || "";
-      renderState(j);
+      const [st, d] = await Promise.all([api("/api/tg/state"), api("/api/tg/dashboard")]);
+      state.config = st.config || {};
+      state.dash = d;
+      state.counts = d.counts || st.counts || {};
+      const srv = parseServerTime(d.server_time);
+      if (srv) state.serverOffset = srv - Date.now();
+      renderStrip();
+      renderTabs();
       await loadList();
-      await loadDashboard();
-      if (state.selected) {
-        try { const d = await api(`/api/tg/posts/${state.selected}`); renderDetail(d.post); } catch (_) {}
-      }
-    } catch (e) { hint("刷新失败：" + e.message); }
-  }
-
-  async function act(action, body) {
-    if (!state.selected) return;
-    try {
-      const j = await api(`/api/tg/posts/${state.selected}/${action}`, { method: "POST", body: JSON.stringify(body || {}) });
-      if (j.post) { renderDetail(j.post); state.post = j.post; }
-      toast("操作成功");
-      await refresh();
-    } catch (e) { toast(e.message, true); }
+      renderRight();
+    } catch (e) {
+      $("tgHint").textContent = "刷新失败：" + e.message;
+    }
   }
 
   function bind() {
-    document.querySelectorAll("#tabs .tab").forEach((b) => b.addEventListener("click", () => {
-      document.querySelectorAll("#tabs .tab").forEach((x) => x.classList.toggle("active", x === b));
-      state.status = b.dataset.status;
+    document.querySelectorAll("#tabs .seg").forEach((b) => b.addEventListener("click", async () => {
+      state.tab = b.dataset.tab;
       state.selected = null;
-      $("tgDetail").classList.add("hidden");
-      loadList().catch((e) => toast(e.message, true));
+      state.selectedSource = null;
+      renderTabs();
+      await loadList();
+      renderRight();
     }));
-    let searchT;
-    $("tgSearch").addEventListener("input", () => { clearTimeout(searchT); searchT = setTimeout(() => loadList().catch(() => {}), 250); });
+    let t;
+    $("tgSearch").addEventListener("input", () => {
+      clearTimeout(t);
+      t = setTimeout(() => { loadList().then(renderRight).catch(() => {}); }, 200);
+    });
     $("btnRefresh").addEventListener("click", () => refresh());
-    $("btnCollect").addEventListener("click", async () => {
-      try {
-        await api("/api/tg/collect", { method: "POST", body: JSON.stringify({ dry_run: false }) });
-        toast("已开始采集");
-        await refresh();
-      } catch (e) { toast(e.message, true); }
-    });
-    $("btnBackfill").addEventListener("click", async () => {
-      if (!confirm("往前回填最近 50 条（只收图片，已入库的自动跳过）？")) return;
-      try {
-        await api("/api/tg/collect", { method: "POST", body: JSON.stringify({ backfill: 50, photos_only: true }) });
-        toast("已开始回填历史图片");
-        await refresh();
-      } catch (e) { toast(e.message, true); }
-    });
-    $("btnBulkApprove").addEventListener("click", async () => {
-      if (!confirm("把所有待审帖标记为已通过？")) return;
-      try {
-        const j = await api("/api/tg/bulk", { method: "POST", body: JSON.stringify({ action: "approve", limit: 200 }) });
-        toast(`已通过 ${j.approved} 条`);
-        await refresh();
-      } catch (e) { toast(e.message, true); }
-    });
-    $("btnBulkSchedule").addEventListener("click", async () => {
-      if (!confirm("把待审/已通过帖按 5 分钟间隔批量排期？")) return;
-      try {
-        const j = await api("/api/tg/bulk", { method: "POST", body: JSON.stringify({ action: "schedule", limit: 200 }) });
-        toast(`已排期 ${j.scheduled || 0} 条`);
-        await refresh();
-      } catch (e) { toast(e.message, true); }
-    });
-    $("btnPublishDue").addEventListener("click", async () => {
-      if (!confirm("立即发布所有到期排期帖子？")) return;
-      try {
-        const j = await api("/api/tg/publish_due", { method: "POST", body: JSON.stringify({}) });
-        toast(`到期发布 ${j.count} 条`);
-        await refresh();
-      } catch (e) { toast(e.message, true); }
-    });
-    $("btnAddSource").addEventListener("click", async () => {
-      const channel = $("srcChannel").value.trim();
-      if (!channel) { toast("请填写源频道", true); return; }
-      try {
-        await api("/api/tg/sources", { method: "POST", body: JSON.stringify({ channel, name: $("srcName").value.trim() }) });
-        $("srcChannel").value = ""; $("srcName").value = "";
-        toast("已添加来源");
-        await refresh();
-      } catch (e) { toast(e.message, true); }
-    });
-    $("dCaption").addEventListener("input", () => { $("dPreview").textContent = previewText($("dCaption").value); });
-    $("btnApprove").addEventListener("click", () => act("approve"));
-    $("btnReject").addEventListener("click", () => act("reject"));
-    $("btnReset").addEventListener("click", () => act("reset"));
-    $("btnSave").addEventListener("click", () => act("patch", { caption: $("dCaption").value, tags: $("dTags").value }));
-    $("btnSchedule").addEventListener("click", () => {
-      const v = $("dSchedule").value;
-      if (!v) { toast("请选择排期时间", true); return; }
-      act("schedule", { scheduled_at: v.replace("T", " ") });
-    });
-    $("btnPublish").addEventListener("click", () => {
-      if (!confirm("立即发布这条帖子到目标频道？")) return;
-      act("publish", {});
-    });
+    const layout = document.querySelector(".tg-layout");
+    const rz = $("resizer");
+    if (layout && rz) {
+      let dragging = false;
+      rz.addEventListener("mousedown", (e) => { dragging = true; rz.classList.add("drag"); e.preventDefault(); });
+      window.addEventListener("mousemove", (e) => {
+        if (!dragging) return;
+        const w = Math.max(320, Math.min(620, e.clientX));
+        layout.style.setProperty("--side-w", w + "px");
+        localStorage.setItem("qqfeed.tgSideW", String(w));
+      });
+      window.addEventListener("mouseup", () => { dragging = false; rz.classList.remove("drag"); });
+      rz.addEventListener("dblclick", () => {
+        layout.style.removeProperty("--side-w");
+        localStorage.removeItem("qqfeed.tgSideW");
+      });
+    }
+    const saved = parseInt(localStorage.getItem("qqfeed.tgSideW") || "0", 10);
+    if (saved && layout) layout.style.setProperty("--side-w", saved + "px");
   }
 
   bind();
   refresh();
-  setInterval(updateCountdowns, 1000);
-  state.timer = setInterval(() => {
-    if (state.task && state.task.running) refresh();
-  }, 4000);
+  setInterval(() => {
+    const d = state.dash;
+    const el = $("stripNext");
+    if (d && el && !d.schedule_paused && d.next_scheduled_at) {
+      el.textContent = `下一条 ${fmtHM(d.next_scheduled_at)} · ${countdownText(d.next_scheduled_at)}`;
+    }
+  }, 1000);
+  state.refreshTimer = setInterval(() => refresh(), 15000);
 })();

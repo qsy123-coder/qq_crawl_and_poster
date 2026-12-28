@@ -397,3 +397,9 @@
 - `.tg-dash-list` / `.tg-dash-item` / `.tg-dash-thumb` / `.tg-dash-item-main` / `.tg-dash-item-title`：排期时间线/优先队列条目。
 - `.tg-dash-log`：服务器健康日志/最近任务文本块。
 - `.tg-dash-health-grid` / `.tg-dash-kv`：健康信息键值格。
+
+### /tg 单屏工作台（2026-12-28 重排）
+
+- 页面骨架改为固定工作台：`body`（非 `body.page`）+ 公共 `.topbar` + 顶部状态条 `.tg-strip` + `<main class="layout tg-layout">`（`.sidebar` + `.resizer` + `.detail`），整页不滚动，仅左侧 `.list` 与右侧 `.detail-scroll` 内部滚动。
+- 新增类：`.tg-strip`（顶部状态条；`.spacer` 右侧留白）、`.tg-strip-note`（镜像说明）、`.badge.lake`（下一条排期信息药丸）、`.tg-row-btn`（来源列表可点击行）、`.tg-right-empty`（右侧空态提示）。
+- 左侧 `.segmented.cols-5` 页签：待审 / 今日已发 / 排期 / 来源 / 健康；右侧复用 `.post-head`、`.card-block`、`.stat-grid`、`.kv`、`.tg-media-grid`、`.tg-dash-log`。
