@@ -181,6 +181,12 @@ tg:
     - channel: "@R18_3D2DMMD"
       name: "二次元涩涩（2D3D同人动漫）"
       enabled: true
+    - channel: "@bctrfx"
+      name: "重生之涩涩同人分享"
+      enabled: true
+    - channel: "@libraryNSFW1"
+      name: "二次元mmd/galgame cg分享"
+      enabled: true
   channel:
     id: "-1005803047315"           # 目标频道 numeric id（-100...）或 @username
     username: "sese_channel"
