@@ -193,8 +193,9 @@ tg:
     bot_token: ""                  # 放 data/tg_secrets.yaml（已 gitignore）
     discussion_group: "@sese_talk"   # 讨论群 https://t.me/sese_talk
     website_url: "https://soramy.com/"   # AI 酒馆网站，用于 ?start= 归因
-    signature: "@sese_channel
-#二次元 #动漫 #3D同人 #Cosplay #美少女 #AI酒馆"
+    signature: |-
+      @sese_channel
+      #二次元 #动漫 #3D同人 #Cosplay #美少女 #AI酒馆
     ad_text: "更多二次元内容请访问：soramy.com"
     nsfw: true
   collect:
