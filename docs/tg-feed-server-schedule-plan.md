@@ -29,9 +29,16 @@
 
 - 不新增常驻服务、不改动 mihomo/systemd/lan-ai 任何文件；只新增 `/etc/cron.d/tg-feed` 与 `/opt/tg_feed`；
 - 任务均为秒级单次进程，`nice -n 19 ionice -c 3` + `timeout` + `flock`；单次内存约 60–150MB，远低于当前 890MB 可用内存；
-- 调度错峰：tick 用 `2-59/5`（每分钟 2/7/12…），避开 `lan-monitor` 的 :00；每日采集放 `08:23`（避开 08:07±180s 的 kekehxl 巡检和 lan-monitor :00）；备份放 `02:40`（避开 03:10–03:30 e2scrub、03:17 certbot、04:30 lan-backup）；
+- 调度错峰：tick 用显式分钟列表 `2,7,12,...,57`（不能写 `2-59/5`，Debian cron 报 bad minute），避开 `lan-monitor` 的 :00；每日采集放 `08:23`（避开 08:07±180s 的 kekehxl 巡检和 lan-monitor :00）；备份放 `02:40`（避开 03:10–03:30 e2scrub、03:17 certbot、04:30 lan-backup）；
 - 不占用任何新端口；Telegram 流量走现有 mihomo `127.0.0.1:7890`，仅少量请求；
 - 不读写 `/opt/lan`、不碰 `accounts.json` / `out/` / `lan.db`。
+
+**部署实测（2026-12-28 13:00–13:08）**：
+- 已创建 `tgfeed` 用户、`/opt/tg_feed`（app+venv+data+logs+backups）；上传 `tg_feed.db`（本地停调度后 SQLite 在线 backup 快照：pending 8 / published 40 / rejected 5）、`data/tg/main.session`、`data/tg_secrets.yaml`（600）、`data/tg/media.tar.gz`；
+- 服务器 `cron health` 通过：Telethon 授权 `Dorothy`、Bot `@sese_channel_bot`、频道 `二次元涩涩分享频道`、proxy `http://127.0.0.1:7890`（出口日本）；
+- 服务器手动 `tick`/`collect`/`backup` 均成功（采集 0 新增、备份 `tg_feed-20261228-130259.tgz`）；
+- 本机 `data/tg_secrets.yaml` 已加 `enabled:false` 并重启 8788，暂停本机 TG 调度（QQ 发布台不受影响）；
+- `/etc/cron.d/tg-feed` 需 **纯 ASCII**（中文注释 + `±` 导致 Debian cron `bad minute` 整文件被忽略）；分钟列表 `2,7,12,...,57` 有效，`2-59/5` 无效；已改用纯 ASCII 并确认 cron reload 无报错。
 
 **如果之后观察到 load/内存紧张**：把 tick 从每 5 分钟改成每 10 分钟（`3-59/10`），或把每日采集降到 1 次并跳过回填。
 
@@ -92,15 +99,15 @@
 
 | cron 文件 `/etc/cron.d/tg-feed` | 时间 | 命令 | 作用 |
 |---|---|---|---|
-| tick | `2-59/5 * * * *` | `flock -n /opt/tg_feed/data/.cron.lock nice -n 19 ionice -c 3 timeout 240 /opt/tg_feed/venv/bin/python -m tg_feed.cron tick --max-run 5` | 自动排期 pending + 发布到期排期（每日上限 40；每 5 分钟执行，单次最多 5 条；错开 lan-monitor :00） |
-| daily-collect | `23 8 * * *` | `flock -n ... nice -n 19 timeout 900 python -m tg_feed.cron collect --backfill 50` | 每天 08:23 采集源频道新增（增量 + 回填最近 50 条；图片下载、视频转发标记；避开 08:07±180s 巡检） |
+| tick | `2,7,12,17,22,27,32,37,42,47,52,57 * * * *` | `nice -n 19 ionice -c 3 timeout 240 /opt/tg_feed/venv/bin/python -m tg_feed.cron tick --max-run 5` | 自动排期 pending + 发布到期排期（每日上限 40；每 5 分钟执行，单次最多 5 条；错开 lan-monitor :00） |
+| daily-collect | `23 8 * * *` | `nice -n 19 timeout 900 python -m tg_feed.cron collect --backfill 50` | 每天 08:23 采集源频道新增（增量 + 回填最近 50 条；图片下载、视频转发标记；避开 08:07±180s 巡检） |
 | backup | `40 2 * * *` | `nice -n 19 python -m tg_feed.cron backup` | SQLite 在线 backup + secrets/session 打包，保留 7 份（避开 03:17 certbot、03:30 e2scrub、04:30 lan-backup） |
 | health | `12 9 * * *`（可选） | `nice -n 19 python -m tg_feed.cron health` | 检查账号 session、proxy、Telegram API、最近发布/失败数，写日志 |
 
 说明：
 - tick 每 5 分钟跑一次，到点排期误差 ≤5 分钟；auto_gap_minutes 保持 5；`max_per_day=40` 已在 DB 计数中执行，不需要额外限制。
 - 不把采集放 tick 里，避免每天 48 次登录 Telegram；采集每天 08:05 一次 + 可按需调成 `*/30` 或 2 次/天（12:05/20:05）。
-- 所有任务加 `flock -n`：同一时刻只会有一个 tg_feed cron 跑，避免 SQLite 并发写和重复发布。
+- 所有任务由 `tg_feed.cron` 进程内对 `/opt/tg_feed/data/.cron.lock` 做 `fcntl.flock(LOCK_EX|LOCK_NB)` 单实例锁：同一时刻只会有一个 tg_feed cron 跑，避免 SQLite 并发写和重复发布（不要再在 cron 命令行外套一层 flock 锁同一文件，会自锁返回 lock_busy）。
 - 建议发布窗口限制在 `08:10–23:00`（在 `tick` 内加窗口判断）；凌晨不刷屏、减少风控。
 
 ## 5. 服务器目录与账号
@@ -197,7 +204,7 @@ curl -sS -m 10 --proxy http://127.0.0.1:7890 https://api.telegram.org/ | head -c
 
 | 风险 | 处理 |
 |---|---|
-| 与 lan-ai 的 cron/内存冲突 | 新任务用 `flock+nice+timeout`；避开 04:30/05:00；先只读预检；如内存紧张改为只跑每日一次采集+每 10 分钟 tick |
+| 与 lan-ai 的 cron/内存冲突 | 新任务用 进程内 fcntl 锁 + nice + timeout；避开 04:30/05:00；先只读预检；如内存紧张改为只跑每日一次采集+每 10 分钟 tick |
 | 本机与服务器同时跑导致重复发帖 | 迁移时先关闭本机 TG 调度再启服务器 cron；同一时刻只保留一个 DB 所有者 |
 | Telegram 登录态/风控 | 服务器固定美国代理出口；session 从本机迁移；失败写日志不重试轰炸；必要时本机重登后再迁移 |
 | 服务器 cron 不触发 | 首次手动执行 + 写日志文件 + 检查 `systemctl status cron`；失败分支写 `logs/cron.log` |
