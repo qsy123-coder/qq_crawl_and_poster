@@ -248,7 +248,10 @@ class TgStore:
         sql = "SELECT * FROM tg_posts"
         if where:
             sql += " WHERE " + " AND ".join(where)
-        sql += " ORDER BY id DESC LIMIT ? OFFSET ?"
+        if status in ("pending", "approved"):
+            sql += " ORDER BY COALESCE(views,0) DESC, COALESCE(created_ts,0) DESC, id ASC LIMIT ? OFFSET ?"
+        else:
+            sql += " ORDER BY id DESC LIMIT ? OFFSET ?"
         args.extend([int(limit), int(offset)])
         out = []
         for r in self.conn.execute(sql, args).fetchall():
