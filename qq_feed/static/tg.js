@@ -8,6 +8,8 @@
     task: {},
     timer: null,
     remoteTimer: null,
+    dashboard: null,
+    serverOffset: 0,
   };
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({
@@ -177,11 +179,136 @@
     }
   }
 
+  function parseServerTime(s) {
+    const m = String(s || "").match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})/);
+    if (!m) return null;
+    return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();
+  }
+  function serverNow() { return Date.now() + (state.serverOffset || 0); }
+  function countdownText(target) {
+    const t = parseServerTime(target);
+    if (!t) return "";
+    let sec = Math.floor((t - serverNow()) / 1000);
+    if (sec <= 0) return "即将发布";
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    return `还有 ${h ? h + "h " : ""}${m}m ${String(s).padStart(2, "0")}s`;
+  }
+  function thumbBox(p) {
+    if (p.thumb_url) return `<div class="tg-dash-thumb"><img src="${esc(p.thumb_url)}" alt="" loading="lazy"></div>`;
+    return `<div class="tg-dash-thumb"><span class="none">${esc(p.media_kind || "无图")}</span></div>`;
+  }
+  function renderDash(d) {
+    state.dashboard = d;
+    const srv = parseServerTime(d.server_time);
+    if (srv) state.serverOffset = srv - Date.now();
+    const h = d.health || {}, r = d.remote || {};
+    $("dashMeta").textContent = `今日 ${d.today || ""} · 镜像更新 ${r.updated_at || "-"}${r.error ? " · " + r.error : ""}`;
+    $("dashChannel").textContent = `频道 ${d.channel ? "@" + d.channel : (state.channel || "")}`;
+    $("dashSubs").textContent = `订阅 ${h.subscribers == null ? "—" : h.subscribers}`;
+    $("dashServerTime").textContent = `服务器 ${String(d.server_time || "").slice(5, 16) || "—"}`;
+    const cronEl = $("dashCron");
+    if (!h.cron_active) { cronEl.className = "badge warn"; cronEl.textContent = "cron 未知"; }
+    else if (h.cron_active === "active" && h.cron_file !== false) { cronEl.className = "badge ok"; cronEl.textContent = "cron 正常"; }
+    else { cronEl.className = "badge bad"; cronEl.textContent = "cron 异常"; }
+    const pEl = $("dashPaused");
+    pEl.className = "badge " + (d.schedule_paused ? "warn" : "ok");
+    pEl.textContent = d.schedule_paused ? "排期已暂停" : "排期正常";
+    const syncEl = $("dashSync");
+    syncEl.className = "badge " + (r.ok ? "ok" : "bad");
+    syncEl.textContent = `同步 ${r.sync_at ? String(r.sync_at).slice(11, 19) : "—"}`;
+    const next = d.next_scheduled_at || "";
+    const remaining = d.today_remaining == null ? "不限" : d.today_remaining;
+    $("dashStats").innerHTML = `
+      <div class="stat"><span>今日已发</span><b>${d.published_today ?? 0}/${d.max_per_day || "∞"}</b></div>
+      <div class="stat"><span>今日剩余</span><b>${remaining}</b></div>
+      <div class="stat"><span>待审</span><b>${d.counts.pending ?? 0}</b></div>
+      <div class="stat"><span>排期</span><b>${d.counts.scheduled ?? 0}</b></div>
+      <div class="stat"><span>失败 / 跳过</span><b>${d.counts.failed ?? 0} / ${d.counts.rejected ?? 0}</b></div>
+      <div class="stat"><span>下一条</span><b id="dashNextTime">${next ? esc(String(next).slice(11, 16)) : "—"}</b></div>
+      <div class="stat"><span>倒计时</span><b id="dashNextCount">—</b></div>
+      <div class="stat"><span>发布间隔</span><b>${d.gap_minutes ?? "—"} 分钟</b></div>`;
+    const rows = d.today_published || [];
+    $("dashTodayBody").innerHTML = rows.map((p) => `<tr>
+      <td>${esc(String(p.published_at || "").slice(11, 16))}</td>
+      <td>${esc(p.source_channel || "")}</td>
+      <td>${thumbBox(p)}</td>
+      <td><div>${esc(p.title || "")}</div><div class="muted">#${p.id} · ${esc(p.media_kind || "")} · ${p.media_count || 0} 媒体</div></td>
+      <td>👁 ${p.views || 0}</td>
+      <td>${p.published_url ? `<a class="btn ghost small" href="${esc(p.published_url)}" target="_blank" rel="noopener">查看</a>` : "-"}</td>
+    </tr>`).join("");
+    $("dashTodayEmpty").classList.toggle("hidden", rows.length > 0);
+    $("dashTodayHint").textContent = `${rows.length} 条`;
+    const sched = d.scheduled || [];
+    const queue = sched.length ? sched : (d.next_queue || []);
+    $("dashTimelineHint").textContent = sched.length ? (sched.length + " 条已排期") : ("无排期 · 待审优先 " + queue.length + " 条");
+    $("dashTimeline").innerHTML = queue.length ? queue.map((p) => {
+      const when = p.scheduled_at ? String(p.scheduled_at).slice(5, 16) : "待排期";
+      return `<div class="tg-dash-item">${thumbBox(p)}
+        <div class="tg-dash-item-main">
+          <div class="tg-dash-item-title">${esc(p.title || "")}</div>
+          <div class="muted">${esc(when)} · ${esc(p.source_channel || "")} · #${p.id} · 👁 ${p.views || 0}</div>
+        </div>
+        <span class="badge">${esc(p.media_kind || "")}</span></div>`;
+    }).join("") : `<div class="hint">暂无排期或待审内容</div>`;
+    const srcs = d.sources || [];
+    $("dashSourcesHint").textContent = `${srcs.length} 个源`;
+    $("dashSourcesBody").innerHTML = srcs.map((x) => `<tr>
+      <td><b>${esc(x.channel || "")}</b><div class="muted">${esc(x.name || "")}</div></td>
+      <td><span class="badge ${x.enabled ? "ok" : "warn"}">${x.enabled ? "启用" : "停用"}</span></td>
+      <td>${x.total || 0}</td><td>${x.pending || 0}</td><td>${x.scheduled || 0}</td>
+      <td>${x.published || 0}</td><td>${x.rejected || 0}</td><td>${x.today_new || 0}</td>
+      <td>${x.avg_views || 0} / ${x.max_views || 0}</td>
+      <td>${esc(String(x.last_scanned_at || "-").slice(5, 16))}<div class="muted">msg ${x.last_msg_id || 0}</div></td>
+      <td><div>${esc(x.last_title || "-")}</div>${x.last_error ? `<div class="err-text">${esc(x.last_error)}</div>` : ""}</td>
+    </tr>`).join("") || `<tr><td colspan="11" class="muted">暂无源数据</td></tr>`;
+    const nx = h.next || {};
+    const runs = (h.recent_runs || []).slice(0, 5).map((x) =>
+      `${x.finished_at || x.started_at || ""} ${x.kind || ""} ok=${x.ok} ${String(x.detail || "").slice(0, 140)}`).join("\n");
+    const logs = (h.cron_log_tail || []).slice(-6).join("\n");
+    $("dashHealthHint").textContent = h.server_time ? ("服务器 " + h.server_time) : "";
+    $("dashHealth").innerHTML = `
+      <div class="tg-dash-health-grid">
+        <div class="tg-dash-kv">服务器时间 <b>${esc(h.server_time || "—")}</b></div>
+        <div class="tg-dash-kv">频道订阅 <b>${h.subscribers == null ? "—" : h.subscribers}</b></div>
+        <div class="tg-dash-kv">排期状态 <b>${d.schedule_paused ? "已暂停" : "正常"}</b></div>
+        <div class="tg-dash-kv">cron <b>${esc(h.cron_active || "未知")}${h.cron_file === false ? "（缺 crontab）" : ""}</b></div>
+        <div class="tg-dash-kv">下次 tick <b>${esc(String(nx.tick || "—").slice(11, 16))}</b></div>
+        <div class="tg-dash-kv">明日采集 <b>${esc(String(nx.collect || "—").slice(11, 16))}</b></div>
+        <div class="tg-dash-kv">明日备份 <b>${esc(String(nx.backup || "—").slice(11, 16))}</b></div>
+        <div class="tg-dash-kv">明日健康检查 <b>${esc(String(nx.health || "—").slice(11, 16))}</b></div>
+      </div>
+      <div class="hint">最近任务</div>
+      <div class="tg-dash-log">${esc(runs || "暂无")}</div>
+      <div class="hint">cron.log 尾部</div>
+      <div class="tg-dash-log">${esc(logs || "暂无")}</div>`;
+    updateCountdowns();
+  }
+  function updateCountdowns() {
+    const d = state.dashboard;
+    if (!d) return;
+    const el = $("dashNextCount");
+    if (!el) return;
+    if (d.next_scheduled_at) el.textContent = countdownText(d.next_scheduled_at);
+    else if (d.schedule_paused) el.textContent = "已暂停";
+    else if (d.max_per_day && d.published_today >= d.max_per_day) el.textContent = "今日已达上限";
+    else el.textContent = "等待排期";
+  }
+  async function loadDashboard() {
+    try {
+      const d = await api("/api/tg/dashboard");
+      renderDash(d);
+    } catch (e) {
+      $("dashMeta").textContent = "看板加载失败：" + e.message;
+    }
+  }
+
   async function refresh() {
     try {
       const j = await api("/api/tg/state");
+      state.channel = (j.config || {}).channel_username || "";
       renderState(j);
       await loadList();
+      await loadDashboard();
       if (state.selected) {
         try { const d = await api(`/api/tg/posts/${state.selected}`); renderDetail(d.post); } catch (_) {}
       }
@@ -276,6 +403,7 @@
 
   bind();
   refresh();
+  setInterval(updateCountdowns, 1000);
   state.timer = setInterval(() => {
     if (state.task && state.task.running) refresh();
   }, 4000);

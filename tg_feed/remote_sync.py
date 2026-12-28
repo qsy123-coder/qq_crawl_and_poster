@@ -30,6 +30,7 @@ log = logging.getLogger("tg_feed.remote_sync")
 
 _STARTED = False
 _STATUS_FILE = "tg_remote_sync.json"
+_REMOTE_STATUS_FILE = "tg_remote_status.json"
 
 
 def remote_cfg(cfg: dict | None) -> dict:
@@ -51,6 +52,17 @@ def _status_path() -> Path:
 
 def read_status() -> dict:
     p = _status_path()
+    if not p.is_file():
+        return {}
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def read_remote_status() -> dict:
+    """服务器 cron status 生成的看板 JSON（data/tg_remote_status.json）。"""
+    p = tgcfg.ROOT / "data" / _REMOTE_STATUS_FILE
     if not p.is_file():
         return {}
     try:
@@ -120,6 +132,31 @@ def fetch_once(cfg: dict, timeout: int = 30) -> dict:
         tmp.replace(local_db)
         out = {"ok": True, "db": str(local_db),
                "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+        # 拉取服务器 cron status 看板 JSON（失败不影响 DB 同步）
+        try:
+            scmd = (f"cd {rdir} && sudo -u tgfeed env HOME={rdir} {py} -m tg_feed.cron status")
+            cp4 = _run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, scmd],
+                       timeout=max(timeout, 25))
+            if cp4.returncode == 0:
+                raw = cp4.stdout or ""
+                i, j = raw.find("{"), raw.rfind("}")
+                if i >= 0 and j > i:
+                    js = json.loads(raw[i:j + 1])
+                    sp = tgcfg.ROOT / "data" / _REMOTE_STATUS_FILE
+                    tmp2 = sp.with_suffix(sp.suffix + ".tmp")
+                    tmp2.write_text(json.dumps(js, ensure_ascii=False), encoding="utf-8")
+                    tmp2.replace(sp)
+                    out["status_ok"] = True
+                    out["status_at"] = js.get("server_time")
+                else:
+                    out["status_ok"] = False
+                    out["status_error"] = "empty status output"
+            else:
+                out["status_ok"] = False
+                out["status_error"] = ((cp4.stderr or cp4.stdout or "").strip()[:200])
+        except Exception as e:
+            out["status_ok"] = False
+            out["status_error"] = str(e)[:200]
         if r["sync_media"]:
             try:
                 mcmd = f"sudo -u tgfeed tar -cf - -C {rdir.rstrip('/')}/data media"

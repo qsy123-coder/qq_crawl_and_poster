@@ -29,6 +29,64 @@
 </header>
 
 <main class="page-main wide">
+  <section id="tgDash" class="stack tg-dash">
+    <div class="panel">
+      <div class="panel-head">
+        <h2>今日看板</h2>
+        <span class="hint" id="dashMeta">加载中…</span>
+      </div>
+      <div class="tg-dash-bar">
+        <span class="badge" id="dashChannel">频道 —</span>
+        <span class="badge" id="dashSubs">订阅 —</span>
+        <span class="badge" id="dashServerTime">服务器 —</span>
+        <span class="badge" id="dashCron">cron —</span>
+        <span class="badge" id="dashPaused">排期 —</span>
+        <span class="badge" id="dashSync">同步 —</span>
+      </div>
+      <div class="stat-grid" id="dashStats"></div>
+    </div>
+    <div class="tg-dash-grid">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>今日已发</h2>
+          <span class="hint" id="dashTodayHint"></span>
+        </div>
+        <div class="tbl-wrap">
+          <table class="tbl">
+            <thead><tr><th>时间</th><th>源</th><th>封面</th><th>内容</th><th>播放</th><th>频道</th></tr></thead>
+            <tbody id="dashTodayBody"></tbody>
+          </table>
+        </div>
+        <div id="dashTodayEmpty" class="hint hidden">今日暂无已发布内容</div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>排期时间线</h2>
+          <span class="hint" id="dashTimelineHint"></span>
+        </div>
+        <div id="dashTimeline" class="tg-dash-list"></div>
+      </div>
+      <div class="panel tg-dash-wide">
+        <div class="panel-head">
+          <h2>各源统计</h2>
+          <span class="hint" id="dashSourcesHint"></span>
+        </div>
+        <div class="tbl-wrap">
+          <table class="tbl">
+            <thead><tr><th>源</th><th>状态</th><th>总</th><th>待审</th><th>排期</th><th>已发</th><th>拒绝</th><th>今日</th><th>播放(均/高)</th><th>最近扫描</th><th>最近入库 / 错误</th></tr></thead>
+            <tbody id="dashSourcesBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="panel tg-dash-wide">
+        <div class="panel-head">
+          <h2>服务器健康</h2>
+          <span class="hint" id="dashHealthHint"></span>
+        </div>
+        <div id="dashHealth"></div>
+      </div>
+    </div>
+  </section>
   <div class="merged-grid">
     <section class="stack">
       <div class="panel">

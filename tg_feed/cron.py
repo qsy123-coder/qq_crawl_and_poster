@@ -11,10 +11,11 @@ import json
 import logging
 import os
 import sqlite3
+import subprocess
 import sys
 import tarfile
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -212,6 +213,185 @@ def cmd_health(cfg: dict, args) -> dict:
     return asyncio.run(_health_async(cfg))
 
 
+TICK_MINUTES = [2, 7, 12, 17, 22, 27, 32, 37, 42, 47, 52, 57]
+
+
+def _next_time(now: datetime, hhmm: str) -> str:
+    try:
+        h, m = [int(x) for x in str(hhmm)[:5].split(":")]
+        target = now.replace(hour=h, minute=m, second=0, microsecond=0)
+        if target <= now:
+            target = target + timedelta(days=1)
+        return target.strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        return ""
+
+
+def _next_tick(now: datetime) -> str:
+    for m in TICK_MINUTES:
+        if m > now.minute:
+            return now.replace(minute=m, second=0, microsecond=0).strftime("%Y-%m-%d %H:%M")
+    nxt = (now + timedelta(hours=1)).replace(minute=TICK_MINUTES[0], second=0, microsecond=0)
+    return nxt.strftime("%Y-%m-%d %H:%M")
+
+
+async def _fetch_subscribers(tg: dict) -> int | None:
+    try:
+        from telethon import TelegramClient
+        from telethon.tl.functions.channels import GetFullChannelRequest
+        from .collector_tg import _parse_proxy
+    except ImportError:
+        return None
+    api = tg.get("api") or {}
+    ch = tg.get("channel") or {}
+    cid = str(ch.get("id") or "").strip()
+    uname = str(ch.get("username") or "").strip()
+    if not (api.get("api_id") and api.get("api_hash")):
+        return None
+    if not cid and not uname:
+        return None
+    session = str(tgcfg.resolve_path(api.get("session"), "data/tg/main"))
+    client = TelegramClient(session, int(api.get("api_id") or 0), str(api.get("api_hash") or ""),
+                            proxy=_parse_proxy(api.get("proxy") or ""))
+    try:
+        await client.connect()
+        try:
+            ent = await client.get_entity(int(cid) if cid.lstrip("-").isdigit() else ("@" + uname.lstrip("@")))
+            res = await client(GetFullChannelRequest(ent))
+            return int(getattr(res.full_chat, "participants_count", 0) or 0)
+        finally:
+            await client.disconnect()
+    except Exception as e:
+        log.warning("获取订阅数失败: %s", e)
+        return None
+
+
+def _subscribers(tg: dict, store: TgStore) -> int | None:
+    now = time.time()
+    try:
+        cache = json.loads(store.get_setting("subscribers_cache", "{}") or "{}")
+    except Exception:
+        cache = {}
+    if cache.get("count") is not None and now - float(cache.get("ts") or 0) < 600:
+        return int(cache["count"])
+    cnt = asyncio.run(_fetch_subscribers(tg))
+    if cnt is not None:
+        store.set_setting("subscribers_cache", json.dumps({"count": cnt, "ts": now}))
+        return cnt
+    return int(cache["count"]) if cache.get("count") is not None else None
+
+
+def build_status(cfg: dict) -> dict:
+    tg = tgcfg.tg_cfg(cfg)
+    now = datetime.now()
+    now_s = now.strftime("%Y-%m-%d %H:%M:%S")
+    today = now.strftime("%Y-%m-%d")
+    pub = tg.get("publish") or {}
+    col = tg.get("collect") or {}
+    store = TgStore(tgcfg.resolve_path(tg.get("db"), "data/tg_feed.db"))
+    try:
+        counts = store.counts()
+        try:
+            paused = store.get_setting("schedule_paused", "0") == "1"
+        except Exception:
+            paused = False
+        try:
+            last_control = json.loads(store.get_setting("last_control", "") or "null")
+        except Exception:
+            last_control = store.get_setting("last_control", "") or None
+        # source stats
+        stats_rows = {r["source_channel"]: dict(r) for r in store.conn.execute("""
+            SELECT source_channel,
+              COUNT(*) total,
+              SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) pending,
+              SUM(CASE WHEN status='approved' THEN 1 ELSE 0 END) approved,
+              SUM(CASE WHEN status='scheduled' THEN 1 ELSE 0 END) scheduled,
+              SUM(CASE WHEN status='published' THEN 1 ELSE 0 END) published,
+              SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) failed,
+              SUM(CASE WHEN status='rejected' THEN 1 ELSE 0 END) rejected,
+              SUM(CASE WHEN substr(created_at,1,10)=? THEN 1 ELSE 0 END) today_new,
+              COALESCE(AVG(views),0) avg_views,
+              COALESCE(MAX(views),0) max_views
+            FROM tg_posts GROUP BY source_channel
+        """, (today,))}
+        sources = []
+        for srow in store.list_sources():
+            ch = srow["channel"]
+            st = stats_rows.get(ch, {})
+            last = store.conn.execute(
+                "SELECT caption FROM tg_posts WHERE source_channel=? ORDER BY id DESC LIMIT 1",
+                (ch,)).fetchone()
+            last_title = ((last["caption"] or "").split("\n")[0][:60] if last else "")
+            sources.append({
+                "channel": ch, "name": srow.get("name") or "", "enabled": bool(srow.get("enabled")),
+                "total": int(st.get("total") or 0),
+                "pending": int(st.get("pending") or 0),
+                "approved": int(st.get("approved") or 0),
+                "scheduled": int(st.get("scheduled") or 0),
+                "published": int(st.get("published") or 0),
+                "failed": int(st.get("failed") or 0),
+                "rejected": int(st.get("rejected") or 0),
+                "today_new": int(st.get("today_new") or 0),
+                "avg_views": int(round(float(st.get("avg_views") or 0))),
+                "max_views": int(st.get("max_views") or 0),
+                "last_scanned_at": srow.get("last_scanned_at") or "",
+                "last_msg_id": int(srow.get("last_msg_id") or 0),
+                "last_error": srow.get("last_error") or "",
+                "last_title": last_title,
+            })
+        subs = _subscribers(tg, store)
+        recent_runs = store.recent_runs(10)
+        counts = counts
+        published_today = scheduler.published_today(store, today)
+    finally:
+        store.close()
+    cron_log = []
+    logp = ROOT / "logs" / "cron.log"
+    try:
+        if logp.is_file():
+            lines = logp.read_text(encoding="utf-8", errors="replace").splitlines()
+            cron_log = [x[-300:] for x in lines[-8:]]
+    except OSError:
+        pass
+    cron_active = None
+    try:
+        if os.name != "nt":
+            cp = subprocess.run(["systemctl", "is-active", "cron"], capture_output=True, text=True, timeout=4)
+            cron_active = (cp.stdout or "").strip() or None
+    except Exception:
+        cron_active = None
+    cron_file = Path("/etc/cron.d/tg-feed").is_file() if os.name != "nt" else None
+    return {
+        "ok": True,
+        "server_time": now_s,
+        "counts": counts,
+        "published_today": published_today,
+        "max_per_day": int(pub.get("max_per_day", 40) or 0),
+        "gap_minutes": int(pub.get("auto_gap_minutes", 5) or 0),
+        "window": pub.get("window") or [],
+        "auto_approve": bool(pub.get("auto_approve")),
+        "video_mode": col.get("video_mode") or "",
+        "schedule_paused": paused,
+        "subscribers": subs,
+        "sources": sources,
+        "recent_runs": recent_runs,
+        "cron_log_tail": cron_log,
+        "cron_active": cron_active,
+        "cron_file": cron_file,
+        "next": {
+            "tick": _next_tick(now),
+            "collect": _next_time(now, "08:23"),
+            "backup": _next_time(now, "02:40"),
+            "health": _next_time(now, "09:12"),
+        },
+        "last_control": last_control,
+    }
+
+
+def cmd_status(cfg: dict, args) -> dict:
+    return build_status(cfg)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="tg_feed cron 单次任务入口")
     ap.add_argument("-c", "--config", default=None)
@@ -229,10 +409,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--backup-dir", default=None)
     p.add_argument("--keep", type=int, default=7)
     sub.add_parser("health", help="检查 session/Bot/频道/代理和计数")
+    sub.add_parser("status", help="输出控制台看板状态 JSON（只读、不加锁）")
     args = ap.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, stream=sys.stdout,
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr,
                         format="%(asctime)s %(levelname)s %(name)s | %(message)s")
     full_cfg = _load_full_cfg(args.config)
+    if args.cmd == "status":
+        r = cmd_status(full_cfg, args)
+        print(json.dumps(r, ensure_ascii=False, default=str))
+        return 0
     lock = acquire_lock()
     if lock is None:
         print(json.dumps({"ok": True, "skipped": "lock_busy"}, ensure_ascii=False))

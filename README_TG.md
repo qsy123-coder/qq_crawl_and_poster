@@ -73,3 +73,9 @@ python -m unittest tests.test_tg_feed -v
 - `collect.video_mode=forward` 时采集会顺手下载视频封面缩略图（`client.download_media(..., thumb=-1)`），存到 `media/<频道>/<msg>/thumbs/`；已入库的转发帖可用 `python -m tg_feed.collector_tg thumbs --limit 100` 补全。
 - 服务端 `/opt/tg_feed/config.yaml` 的 `tg.media_dir` 必须为 `data/media`（与迁移目录、`remote_sync` tar 路径一致）。
 - 本机 `/tg` 只读镜像卡片显示封面；转发视频本体仍在 Telegram 服务器，点击封面跳源消息/频道查看。
+
+## 控制台今日看板（Phase 1，2026-12-28）
+
+- 服务器 `python -m tg_feed.cron status`（只读、不加锁）输出 JSON：计数、published_today、配置、schedule_paused、subscribers（缓存 600s）、各源统计、recent_runs、cron_log_tail、下次计划。
+- 本机 `remote_sync` 每 15 秒拉 `status` 到 `data/tg_remote_status.json`；`GET /api/tg/dashboard` 聚合今日已发/排期时间线/待审优先队列/源统计/健康；`/tg` 顶部显示今日看板。
+- 紧急控制（立即采集/暂停排期/发下一条/改参数/源管理）为 Phase 2，见 `docs/tg-console-dashboard-prd.md`。

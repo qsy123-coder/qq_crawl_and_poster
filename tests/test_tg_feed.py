@@ -678,5 +678,83 @@ class TestCronWindowBackup(TgBase):
         self.assertEqual(len(list((self.tmp / "bk").glob("tg_feed-*.tgz"))), 1)
 
 
+class TestDashboard(TgBase):
+    def test_dashboard_payload_sections(self):
+        from unittest import mock
+        from types import SimpleNamespace
+        from tg_feed import cron as tg_cron
+        # published today, scheduled, pending
+        p1, _ = self.store.add_post({"source_channel": "@a", "source_msg_id": 1,
+                                     "content_hash": "d1", "caption": "第一行\n第二行",
+                                     "status": "published", "views": 100})
+        self.store.update(p1, published_at="2026-02-01 10:00:00", published_msg_id="77")
+        p2, _ = self.store.add_post({"source_channel": "@a", "source_msg_id": 2,
+                                     "content_hash": "d2", "caption": "second",
+                                     "status": "scheduled", "views": 10})
+        self.store.update(p2, scheduled_at="2026-02-01 12:00:00")
+        p3, _ = self.store.add_post({"source_channel": "@b", "source_msg_id": 3,
+                                     "content_hash": "d3", "caption": "pending hi",
+                                     "status": "pending", "views": 500, "created_ts": 100})
+        st = {"ok": True, "server_time": "2026-02-01 11:00:00", "published_today": 1,
+              "max_per_day": 40, "gap_minutes": 20, "window": ["08:10", "23:00"],
+              "schedule_paused": False, "subscribers": 123,
+              "sources": [{"channel": "@a", "total": 2}], "cron_log_tail": ["log1"],
+              "recent_runs": [{"kind": "collect", "ok": 1}], "next": {"tick": "2026-02-01 11:02"},
+              "last_control": None}
+        app = SimpleNamespace(cfg=self.cfg)
+        with mock.patch.object(tg_web.remote, "read_remote_status", return_value=st), \
+             mock.patch.object(tg_web.remote, "read_status", return_value={"ok": True, "at": "2026-02-01 11:00:05"}):
+            d = tg_web.dashboard_payload(app)
+        self.assertTrue(d["ok"])
+        self.assertEqual(d["today"], "2026-02-01")
+        self.assertEqual(d["published_today"], 1)
+        self.assertEqual(len(d["today_published"]), 1)
+        self.assertEqual(d["today_published"][0]["published_url"], "https://t.me/my_channel/77")
+        self.assertEqual(d["today_published"][0]["title"], "第一行")
+        self.assertEqual(len(d["scheduled"]), 1)
+        self.assertEqual(d["next_queue"], [])
+        self.assertEqual(d["sources"][0]["channel"], "@a")
+        self.assertEqual(d["health"]["subscribers"], 123)
+        self.assertEqual(d["channel"], "my_channel")
+
+    def test_dashboard_next_queue_when_no_scheduled(self):
+        from unittest import mock
+        from types import SimpleNamespace
+        p1, _ = self.store.add_post({"source_channel": "@a", "source_msg_id": 1,
+                                     "content_hash": "q1", "caption": "low",
+                                     "status": "pending", "views": 10})
+        p2, _ = self.store.add_post({"source_channel": "@a", "source_msg_id": 2,
+                                     "content_hash": "q2", "caption": "high",
+                                     "status": "pending", "views": 900})
+        st = {"ok": True, "server_time": "2026-02-01 11:00:00", "published_today": 0,
+              "max_per_day": 40, "gap_minutes": 20, "schedule_paused": True}
+        app = SimpleNamespace(cfg=self.cfg)
+        with mock.patch.object(tg_web.remote, "read_remote_status", return_value=st), \
+             mock.patch.object(tg_web.remote, "read_status", return_value={}):
+            d = tg_web.dashboard_payload(app)
+        self.assertEqual(d["scheduled"], [])
+        self.assertEqual([x["id"] for x in d["next_queue"]], [p2, p1])
+        self.assertTrue(d["schedule_paused"])
+
+    def test_build_status_json_shape(self):
+        from unittest import mock
+        from types import SimpleNamespace
+        from tg_feed import cron as tg_cron
+        self.store.ensure_source("@a", name="Source A")
+        self.store.add_post({"source_channel": "@a", "source_msg_id": 1,
+                             "content_hash": "s1", "caption": "cap", "status": "pending",
+                             "views": 42})
+        app = SimpleNamespace(cfg=self.cfg)
+        with mock.patch.object(tg_cron, "_subscribers", return_value=321):
+            r = tg_cron.build_status(self.cfg)
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["counts"]["pending"], 1)
+        self.assertEqual(r["subscribers"], 321)
+        self.assertEqual(r["sources"][0]["channel"], "@a")
+        self.assertEqual(r["sources"][0]["max_views"], 42)
+        self.assertIn("tick", r["next"])
+        self.assertIn("cron_log_tail", r)
+
+
 if __name__ == "__main__":
     unittest.main()

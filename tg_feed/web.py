@@ -187,11 +187,102 @@ def _start_collect(app, body: dict) -> dict:
     return {"ok": True, "started": True}
 
 
+def _published_url(app, p: dict) -> str:
+    tg = tgcfg.tg_cfg(app.cfg)
+    ch = tg.get("channel") or {}
+    user = str(ch.get("username") or "").lstrip("@")
+    mid = str(p.get("published_msg_id") or "").split(",")[0].strip()
+    if user and mid.isdigit():
+        return f"https://t.me/{user}/{mid}"
+    return ""
+
+
+def _dash_post(app, p: dict) -> dict:
+    j = post_json(app, p)
+    j["published_url"] = _published_url(app, p)
+    j["title"] = ((p.get("caption") or "").split("\n")[0] or "（无正文）")[:80]
+    media = p.get("media") or []
+    j["media_kind"] = "视频" if any(isinstance(m, dict) and m.get("kind") == "video" for m in media) else ("图片" if media else "其他")
+    return j
+
+
+def dashboard_payload(app) -> dict:
+    """今日看板：今日已发 / 排期时间线 / 源统计 / 服务器健康（只读镜像数据）。"""
+    tg = tgcfg.tg_cfg(app.cfg)
+    st = remote.read_remote_status()
+    rstat = remote.read_status()
+    now_s = st.get("server_time") or now_str()
+    today = str(now_s)[:10]
+    db = _store(app)
+    try:
+        counts = db.counts()
+        pub_all = db.list_posts("published", limit=500)
+        today_pub = [p for p in pub_all if str(p.get("published_at") or "")[:10] == today]
+        today_pub.sort(key=lambda p: (p.get("published_at") or "", p.get("id") or 0), reverse=True)
+        sched = db.list_posts("scheduled", limit=200)
+        sched.sort(key=lambda p: (p.get("scheduled_at") or "", p.get("id") or 0))
+        next_queue = []
+        if not sched:
+            for row in db.pending_rows(20):
+                p = db.get(row["id"])
+                if p:
+                    next_queue.append(p)
+    finally:
+        db.close()
+    pub = tg.get("publish") or {}
+    max_day = int(st.get("max_per_day", pub.get("max_per_day", 40)) or 0)
+    published_today = int(st.get("published_today", len(today_pub)))
+    subscribers = st.get("subscribers")
+    sources = st.get("sources") or []
+    health = {
+        "server_time": now_s,
+        "subscribers": subscribers,
+        "schedule_paused": bool(st.get("schedule_paused")),
+        "cron_active": st.get("cron_active"),
+        "cron_file": st.get("cron_file"),
+        "next": st.get("next") or {},
+        "cron_log_tail": st.get("cron_log_tail") or [],
+        "recent_runs": st.get("recent_runs") or [],
+        "last_control": st.get("last_control"),
+        "video_mode": st.get("video_mode") or (tg.get("collect") or {}).get("video_mode") or "",
+        "auto_approve": bool(st.get("auto_approve", pub.get("auto_approve"))),
+    }
+    return {
+        "ok": True,
+        "today": today,
+        "server_time": now_s,
+        "counts": counts,
+        "published_today": published_today,
+        "max_per_day": max_day,
+        "today_remaining": max(0, max_day - published_today) if max_day else None,
+        "gap_minutes": int(st.get("gap_minutes", pub.get("auto_gap_minutes", 5)) or 0),
+        "window": st.get("window") or pub.get("window") or [],
+        "schedule_paused": bool(st.get("schedule_paused")),
+        "channel": str((tg.get("channel") or {}).get("username") or "").lstrip("@"),
+        "next_scheduled_at": sched[0]["scheduled_at"] if sched else "",
+        "today_published": [_dash_post(app, p) for p in today_pub],
+        "scheduled": [_dash_post(app, p) for p in sched[:100]],
+        "next_queue": [_dash_post(app, p) for p in next_queue],
+        "sources": sources,
+        "health": health,
+        "remote": {
+            "ok": bool(rstat.get("ok")) if rstat else bool(st),
+            "sync_at": rstat.get("at") or "",
+            "updated_at": st.get("server_time") or rstat.get("at") or "",
+            "error": rstat.get("error") or rstat.get("status_error") or "",
+            "status_ok": bool(st),
+        },
+    }
+
+
 def route_get(handler, app, path: str, qs: dict) -> bool:
     if not path.startswith("/api/tg/"):
         return False
     if path == "/api/tg/state":
         handler._send(200, _state_payload(app))
+        return True
+    if path == "/api/tg/dashboard":
+        handler._send(200, dashboard_payload(app))
         return True
     if path == "/api/tg/stats":
         db = _store(app)

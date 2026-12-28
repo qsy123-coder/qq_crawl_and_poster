@@ -388,3 +388,12 @@
 - 公共顶栏新增最后一个导航项：`<a class="nav-item" href="/tg">TG搬运</a>`（`/`、`/expand`、`/merged`、`/traffic`、`/tg` 一致）。
 - 新增类：`.tg-media-grid`（媒体九宫格）、`.tg-media-tile`（缩略图/视频方块）、`.tg-detail-actions`（详情操作按钮行）、`.tg-preview-text`（发布预览滚动区）。
 - 规则不变：不写 `<style>`、不写 `style="..."`、JS 不写 `el.style.*`。
+
+### /tg 今日看板新增类（2026-12-28）
+
+- `.tg-dash`：看板顶部区块（位于 `.merged-grid` 上方）。
+- `.tg-dash-bar`：频道/订阅/服务器/同步状态药丸行（复用 `.badge`）。
+- `.tg-dash-grid`：看板 2 列网格；`.tg-dash-wide` 跨两列。
+- `.tg-dash-list` / `.tg-dash-item` / `.tg-dash-thumb` / `.tg-dash-item-main` / `.tg-dash-item-title`：排期时间线/优先队列条目。
+- `.tg-dash-log`：服务器健康日志/最近任务文本块。
+- `.tg-dash-health-grid` / `.tg-dash-kv`：健康信息键值格。
