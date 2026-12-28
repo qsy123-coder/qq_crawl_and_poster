@@ -102,6 +102,18 @@ class TestProcessor(TgBase):
         self.assertIn("标题", clean)
         self.assertIn("第二行", clean)
 
+    def test_clean_caption_strips_source_ads(self):
+        raw = """标题 #tags
+看里番不如玩里番！来探索属于自己的里番世界吧！——春水live
+第二段广告"""
+        self.assertEqual(processor.clean_caption(raw), "标题 #tags")
+        ad_only = """💖【桃花岛】—— AI 角色扮演,无审查,主人今晚想翻谁的牌子？
+更多..."""
+        self.assertEqual(processor.clean_caption(ad_only), "")
+        normal = """ノゾミ LIVE 2D 2
+#蔚蓝档案 #橘希望"""
+        self.assertEqual(processor.clean_caption(normal), normal)
+
     def test_banned_keywords(self):
         self.assertTrue(processor.check_banned("some loli content"))
         self.assertTrue(processor.check_banned("真人照片"))

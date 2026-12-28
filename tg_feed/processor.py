@@ -33,6 +33,11 @@ _PROMO_RE = re.compile(
     r"(加入频道|订阅频道|关注频道|广告合作|投稿|商务合作|频道推荐|点击链接加入|"
     r"Telegram频道|TG频道|频道ID|更多资源|每日更新资源)", re.I)
 _SPACE_RE = re.compile(r"[ \t]+")
+# 源频道常附带的站外广告文案：从命中行开始整段丢弃
+_AD_START_RE = re.compile(
+    r"(春水\s*live|桃花岛|看里番|里番世界|AI\s*角色扮演|无审查|网页预览|"
+    r"点击下载|下载\s*App|新人注册|体验积分|福利放送|创作节|奖池|"
+    r"哦齁齁|母猪|肉偶|催眠洗脑|异种触手|公共露出|常识修改|家教沦陷)", re.I)
 
 
 def sha256_file(path: str | Path, chunk: int = 1 << 20) -> str:
@@ -127,10 +132,16 @@ def check_banned(text: str) -> str:
 
 def clean_caption(text: str, limit: int = 900) -> str:
     t = (text or "").replace("\r\n", "\n").replace("\r", "\n")
-    t = _URL_RE.sub("", t)
-    t = _PROMO_RE.sub("", t)
-    lines = [_SPACE_RE.sub(" ", ln).strip() for ln in t.split("\n")]
-    t = "\n".join(ln for ln in lines if ln).strip()
+    lines = []
+    for raw in t.split("\n"):
+        if _AD_START_RE.search(raw):
+            break  # 源站广告从这一行开始整段丢弃
+        ln = _URL_RE.sub("", raw)
+        ln = _PROMO_RE.sub("", ln)
+        ln = _SPACE_RE.sub(" ", ln).strip()
+        if ln:
+            lines.append(ln)
+    t = "\n".join(lines).strip()
     if len(t) > limit:
         t = t[:limit].rstrip()
     return t

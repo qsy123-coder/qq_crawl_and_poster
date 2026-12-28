@@ -207,7 +207,7 @@ tg:
     interval_seconds: 3
     user_fallback: true            # >45MB 视频用 Telethon 账号上传（Bot API 上限 50MB）
     auto_approve: true             # 采集入库的待审帖自动排期发布（批量搬运）
-    auto_gap_minutes: 5            # 自动排期每条间隔 5 分钟
+    auto_gap_minutes: 20           # 自动排期每条间隔 20 分钟（全天均匀铺量）
     window: ["08:10", "23:00"]     # 服务器发布窗口（本地也生效；空=全天）
   track:
     prefix: ch_main
