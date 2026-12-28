@@ -135,8 +135,11 @@
       (p.scheduled_at ? ` · 排期 ${p.scheduled_at}` : "");
     $("dMedia").innerHTML = (p.media || []).map((m) => {
       const src = m.kind === "video" ? m.url : (m.thumb_url || m.url);
-      if (m.kind === "video") return `<a class="tg-media-tile" href="${esc(m.url)}" target="_blank" rel="noopener"><video src="${esc(m.url)}" preload="metadata"></video></a>`;
-      return `<a class="tg-media-tile" href="${esc(m.url)}" target="_blank" rel="noopener"><img src="${esc(src)}" alt="" loading="lazy"></a>`;
+      if (m.kind === "video" && m.url) return `<a class="tg-media-tile" href="${esc(m.url)}" target="_blank" rel="noopener"><video src="${esc(m.url)}" preload="metadata"></video></a>`;
+      const img = m.thumb_url || m.url;
+      const href = m.url || p.source_url || img || "#";
+      if (img) return `<a class="tg-media-tile" href="${esc(href)}" target="_blank" rel="noopener"><img src="${esc(img)}" alt="" loading="lazy"></a>`;
+      return `<a class="tg-media-tile" href="${esc(href)}" target="_blank" rel="noopener"><span class="none">视频</span></a>`;
     }).join("");
     $("dCaption").value = p.caption || "";
     $("dTags").value = p.tags || "";

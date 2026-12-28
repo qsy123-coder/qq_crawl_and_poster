@@ -596,7 +596,7 @@ class TestForwardMode(TgBase):
             async def iter_messages(self, entity, limit=0, min_id=0):
                 yield FakeMsg(500, 200 * 1024 * 1024)
 
-            async def download_media(self, m, file=""):
+            async def download_media(self, m, file="", thumb=None):
                 raise AssertionError("forward mode should not download media")
 
         cfg = dict(self.cfg, collect={"video_mode": "forward"})

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import re
 import shutil
@@ -102,6 +103,29 @@ def _is_photo(m) -> bool:
     return type(med).__name__ == "MessageMediaPhoto" or bool(getattr(med, "photo", None))
 
 
+async def _save_message_thumb(client, msg, media_dir: Path, sub: str, tg: dict) -> str:
+    """下载视频消息的缩略图并保存到 media_dir/sub（返回相对 media 根目录的 thumb 路径）。"""
+    try:
+        with tempfile.TemporaryDirectory(prefix="tgth_") as td:
+            got = None
+            for thumb_idx in (-1, 0):
+                try:
+                    got = await client.download_media(msg, file=str(Path(td) / "thumb"), thumb=thumb_idx)
+                except Exception:
+                    got = None
+                if got and Path(got).is_file():
+                    break
+            if not got or not Path(got).is_file():
+                return ""
+            _local, meta, _hashes = processor.prepare_media(
+                [got], media_dir, sub, max_side=480, quality=80, max_media_mb=5)
+            if meta:
+                return meta[0].get("thumb") or meta[0].get("file") or ""
+    except Exception as e:
+        log.warning("下载缩略图失败 %s/%s: %s", getattr(msg, "id", "?"), sub, e)
+    return ""
+
+
 def _media_size(m) -> int:
     med = getattr(m, "media", None)
     if not med:
@@ -186,10 +210,17 @@ async def _collect_one(cfg: dict, store: TgStore, client, source: str,
                 ids = [int(getattr(m, "id", 0)) for m in grp]
                 size = max((_media_size(m) for m in grp), default=0)
                 chash = processor.content_hash(cap, [f"fwd:{spec}:{gid}"])
+                media_entry = {"kind": "video", "forward": True, "file": "", "bytes": size}
+                try:
+                    thr = await _save_message_thumb(
+                        client, grp[0], media_dir, f"{channel_slug(username)}/{gid}", tg)
+                    if thr:
+                        media_entry["thumb"] = thr
+                except Exception as e:
+                    log.warning("缩略图处理失败 %s/%s: %s", spec, gid, e)
                 pid, st = store.add_post({
                     "source_channel": spec, "source_msg_id": gid, "content_hash": chash,
-                    "caption": cap, "media": [{"kind": "video", "forward": True,
-                                                "file": "", "bytes": size}],
+                    "caption": cap, "media": [media_entry],
                     "local_media": [], "status": "pending", "created_ts": ts0,
                     "raw": {"source_url": f"https://t.me/{username}/{gid}",
                             "forward": True, "msg_ids": ids,
@@ -355,6 +386,75 @@ async def _login_async(cfg: dict) -> None:
     await client.disconnect()
 
 
+def backfill_forward_thumbs(cfg: dict, store: TgStore, limit: int = 200) -> dict:
+    """给已入库的转发视频补下载缩略图（只补缺 thumb 的帖子）。"""
+    tg = tgcfg.tg_cfg(cfg)
+    media_dir = tgcfg.resolve_path(tg.get("media_dir"), "data/tg/media")
+    rows = [dict(r) for r in store.conn.execute(
+        "SELECT * FROM tg_posts WHERE raw_json LIKE '%\"forward\": true%' ORDER BY id")]
+    need = []
+    for d in rows:
+        try:
+            media = json.loads(d.get("media_json") or "[]")
+        except Exception:
+            media = []
+        if any(isinstance(m, dict) and m.get("forward") and not m.get("thumb") for m in media):
+            need.append((d, media))
+    if not need:
+        return {"ok": True, "updated": 0, "candidates": 0}
+    need = need[:int(limit)]
+
+    async def _run():
+        try:
+            from telethon import TelegramClient
+        except ImportError as e:
+            raise RuntimeError("缺少 telethon") from e
+        api = tg.get("api") or {}
+        api_id = int(api.get("api_id") or 0)
+        api_hash = str(api.get("api_hash") or "")
+        session = str(tgcfg.resolve_path(api.get("session"), "data/tg/main"))
+        client = TelegramClient(session, api_id, api_hash, proxy=_parse_proxy(api.get("proxy") or ""))
+        await client.connect()
+        updated = 0
+        try:
+            if not await client.is_user_authorized():
+                return 0
+            for d, media in need:
+                raw = {}
+                try:
+                    raw = json.loads(d.get("raw_json") or "{}")
+                except Exception:
+                    pass
+                ids = [int(x) for x in (raw.get("msg_ids") or [d.get("source_msg_id") or 0]) if int(x or 0) > 0]
+                src = normalize_channel(d.get("source_channel") or "")
+                if not ids or not src:
+                    continue
+                try:
+                    ent = await client.get_entity(int(src) if src.lstrip("-").isdigit() else src)
+                    ms = await client.get_messages(ent, ids=ids)
+                    ms = ms if isinstance(ms, list) else [ms]
+                    msg = next((m for m in ms if m and getattr(m, "media", None)), None)
+                    if not msg:
+                        continue
+                    username = getattr(ent, "username", "") or src.lstrip("@")
+                    thr = await _save_message_thumb(
+                        client, msg, media_dir, f"{channel_slug(username)}/{d['source_msg_id']}", tg)
+                    if thr:
+                        for m in media:
+                            if isinstance(m, dict) and m.get("forward"):
+                                m["thumb"] = thr
+                        store.update(d["id"], media_json=media)
+                        updated += 1
+                except Exception as e:
+                    log.warning("补缩略图失败 post=%s: %s", d.get("id"), e)
+        finally:
+            await client.disconnect()
+        return updated
+
+    updated = asyncio.run(_run())
+    return {"ok": True, "updated": updated, "candidates": len(need)}
+
+
 def run_collect(cfg: dict, store: TgStore, source: str | None = None, limit: int | None = None,
                 dry_run: bool = False, backfill: int = 0,
                 photos_only: bool = False) -> dict:
@@ -405,6 +505,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--photos-only", action="store_true", help="本次只收图片，跳过视频")
     p.add_argument("--dry-run", action="store_true")
     sub.add_parser("sources", help="列出已登记源频道")
+    pth = sub.add_parser("thumbs", help="给转发视频补下载缩略图")
+    pth.add_argument("--limit", type=int, default=200)
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     cfg = tgcfg.load(args.config)
@@ -417,6 +519,9 @@ def main(argv: list[str] | None = None) -> None:
             for s in store.list_sources():
                 print(s["channel"], "|", s["name"], "| last_msg_id=", s["last_msg_id"],
                       "|", s["last_scanned_at"] or "-", "|", s["last_error"] or "")
+            return
+        if args.cmd == "thumbs":
+            print(backfill_forward_thumbs(cfg, store, limit=args.limit))
             return
         r = run_collect(cfg, store, args.source, args.limit or None, args.dry_run,
                         backfill=args.backfill, photos_only=args.photos_only)

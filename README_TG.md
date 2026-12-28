@@ -67,3 +67,9 @@ python -m unittest tests.test_tg_feed -v
 
 - 定时任务运行在 `ssh lan-old` 的 `/opt/tg_feed`（`/etc/cron.d/tg-feed`：每 5 分钟 tick、每天 08:23 采集、02:40 备份、09:12 health）。
 - 本机 `data/tg_secrets.yaml` 加 `tg.remote.enabled: true`（`ssh_host: lan-old`、`read_db: data/tg_remote.db`、`interval_seconds: 15`），发布台进程内 `tg_feed/remote_sync.py` 每 15 秒拉服务器 DB 快照 + media 到本机；本机 `/tg` 页面显示实时进度但为只读（POST 返回 403）。
+
+## 转发视频缩略图（2026-12-28）
+
+- `collect.video_mode=forward` 时采集会顺手下载视频封面缩略图（`client.download_media(..., thumb=-1)`），存到 `media/<频道>/<msg>/thumbs/`；已入库的转发帖可用 `python -m tg_feed.collector_tg thumbs --limit 100` 补全。
+- 服务端 `/opt/tg_feed/config.yaml` 的 `tg.media_dir` 必须为 `data/media`（与迁移目录、`remote_sync` tar 路径一致）。
+- 本机 `/tg` 只读镜像卡片显示封面；转发视频本体仍在 Telegram 服务器，点击封面跳源消息/频道查看。
