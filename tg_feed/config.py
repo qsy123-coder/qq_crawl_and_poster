@@ -62,6 +62,15 @@ DEFAULTS: dict[str, Any] = {
         "welcome_text": "欢迎来到本频道讨论群。点击下方按钮进入网站。",
         "admin_ids": [],
     },
+    # 本地控制台只读镜像（服务器托管时启用；放 data/tg_secrets.yaml 覆盖）
+    "remote": {
+        "enabled": False,
+        "ssh_host": "lan-old",
+        "remote_dir": "/opt/tg_feed",
+        "read_db": "data/tg_remote.db",
+        "interval_seconds": 15,
+        "sync_media": True,
+    },
 }
 
 

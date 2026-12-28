@@ -13,6 +13,7 @@ from pathlib import Path
 from . import collector_tg as collector
 from . import config as tgcfg
 from . import publisher_tg as publisher
+from . import remote_sync as remote
 from . import tracker
 from .store import TgStore, now_str
 
@@ -22,8 +23,17 @@ _STATE_LOCK = threading.Lock()
 _STATE: dict = {"running": False, "kind": "", "started_at": "", "last": {}, "error": ""}
 
 
+def _remote_view(app) -> bool:
+    return bool(remote.remote_cfg(app.cfg).get("enabled"))
+
+
 def _store(app) -> TgStore:
     tg = tgcfg.tg_cfg(app.cfg)
+    r = remote.remote_cfg(app.cfg)
+    if r["enabled"]:
+        p = tgcfg.resolve_path(r["read_db"], "data/tg_remote.db")
+        if p.is_file():
+            return TgStore(p)
     return TgStore(tgcfg.resolve_path(tg.get("db"), "data/tg_feed.db"))
 
 
@@ -128,7 +138,13 @@ def _state_payload(app) -> dict:
             "api_configured": bool(api.get("api_id") and api.get("api_hash")),
             "max_per_day": int((tg.get("publish") or {}).get("max_per_day", 40) or 0),
             "api_key_set": bool(str((tg.get("track") or {}).get("api_key") or "").strip()),
+            "remote_view": _remote_view(app),
         }
+        if cfg_summary["remote_view"]:
+            rs = remote.read_status()
+            cfg_summary["remote_updated_at"] = rs.get("at") or ""
+            cfg_summary["remote_error"] = rs.get("error") or ""
+            cfg_summary["remote_ok"] = bool(rs.get("ok"))
     finally:
         db.close()
     with _STATE_LOCK:
@@ -222,6 +238,9 @@ def route_get(handler, app, path: str, qs: dict) -> bool:
 def route_post(handler, app, path: str, body: dict) -> bool:
     if not path.startswith("/api/tg/"):
         return False
+    if _remote_view(app):
+        handler._err(403, "服务器托管中，当前控制台只读；请到服务器操作或等待自动任务")
+        return True
     if path == "/api/tg/collect":
         r = _start_collect(app, body)
         handler._send(200 if r.get("ok") else 409, r)

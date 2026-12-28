@@ -40,6 +40,7 @@ from . import expand as expandmod
 from . import expand_web
 from tg_feed import web as tgweb
 from tg_feed import scheduler as tgsched
+from tg_feed import remote_sync as tgremote
 from . import violation as violmod
 
 log = logging.getLogger("qq_feed.web")
@@ -316,6 +317,10 @@ class App:
             tgsched.start(self)
         except Exception:
             log.exception("TG 定时发布启动失败")
+        try:
+            tgremote.start(self)
+        except Exception:
+            log.exception("TG 远程状态同步启动失败")
 
     # ---------- 基础 ----------
     def reload_accounts(self) -> None:

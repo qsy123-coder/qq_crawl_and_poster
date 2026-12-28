@@ -62,3 +62,8 @@ python -m unittest tests.test_tg_feed -v
 - 实测 149MB 视频瞬间转发到 `@sese_channel`，`fwd_from=None`（不显示 Forwarded from 源频道），caption 已替换为我们的文案。
 - 回填 50 条新增 28 条视频帖；`auto_approve/auto_gap_minutes` 会自动排期每 5 分钟转发一条，受 `max_per_day` 限制。
 - `publish.forward_drop_author: true` 控制是否隐藏来源；设为 false 会显示 Forwarded from 源频道。
+
+## 服务器托管 + 本地只读镜像（2026-12-28）
+
+- 定时任务运行在 `ssh lan-old` 的 `/opt/tg_feed`（`/etc/cron.d/tg-feed`：每 5 分钟 tick、每天 08:23 采集、02:40 备份、09:12 health）。
+- 本机 `data/tg_secrets.yaml` 加 `tg.remote.enabled: true`（`ssh_host: lan-old`、`read_db: data/tg_remote.db`、`interval_seconds: 15`），发布台进程内 `tg_feed/remote_sync.py` 每 15 秒拉服务器 DB 快照 + media 到本机；本机 `/tg` 页面显示实时进度但为只读（POST 返回 403）。

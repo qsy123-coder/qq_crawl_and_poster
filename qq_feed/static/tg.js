@@ -7,6 +7,7 @@
     counts: {},
     task: {},
     timer: null,
+    remoteTimer: null,
   };
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({
@@ -65,6 +66,12 @@
     $("tgCfg").innerHTML = rows.map(([k, v]) =>
       `<div><span>${esc(k)}</span> <b>${esc(v)}</b></div>`).join("");
     $("tgCfgHint").textContent = `${(j.sources || []).length} 个来源`;
+    if (c.remote_view) {
+      $("tgHint").textContent = c.remote_error
+        ? `服务器托管中（同步失败：${c.remote_error}）`
+        : `服务器托管中 · 只读镜像 ${c.remote_updated_at || ""}`;
+      if (!state.remoteTimer) state.remoteTimer = setInterval(() => refresh(), 15000);
+    }
     const running = state.task.running;
     $("tgTaskHint").textContent = running
       ? `采集运行中（${state.task.started_at || ""}）`

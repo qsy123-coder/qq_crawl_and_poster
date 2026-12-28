@@ -435,10 +435,15 @@ class TestConfigSecrets(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
     def test_collect_once_skips_without_api(self):
-        app = SimpleNamespace(cfg={"tg": {"api": {"api_id": 0, "api_hash": ""}}})
-        r = tg_sched.collect_once(app)
-        self.assertFalse(r["ok"])
-        self.assertEqual(r["skipped"], "no_api")
+        old = tgcfg.SECRETS_FILE
+        tgcfg.SECRETS_FILE = Path(tempfile.gettempdir()) / "no_such_tg_secrets.yaml"
+        try:
+            app = SimpleNamespace(cfg={"tg": {"api": {"api_id": 0, "api_hash": ""}}})
+            r = tg_sched.collect_once(app)
+            self.assertFalse(r["ok"])
+            self.assertEqual(r["skipped"], "no_api")
+        finally:
+            tgcfg.SECRETS_FILE = old
 
 
 class TestVideoSupport(TgBase):
