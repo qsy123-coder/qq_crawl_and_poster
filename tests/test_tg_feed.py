@@ -337,9 +337,8 @@ class TestCollectorPipeline(TgBase):
         self.assertEqual(r["groups"], 2)
         self.assertEqual(r["inserted"], 2)      # 相册合并为一条 + 单图一条
         self.assertEqual(self.store.counts()["pending"], 2)
-        p1 = self.store.list_posts("pending")[-1]
+        p1 = next(p for p in self.store.list_posts("pending") if p["source_msg_id"] == 10)
         self.assertEqual(len(p1["local_media"]), 2)
-        self.assertEqual(p1["source_msg_id"], 10)
         # 第二次采集：min_id 已推进到 12，无新增
         r2 = asyncio.run(collector_tg._collect_one(self.cfg, self.store, fc, "@demo_src", 20))
         self.assertEqual(r2["scanned"], 0)
