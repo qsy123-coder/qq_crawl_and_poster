@@ -13,6 +13,7 @@ from pathlib import Path
 from . import collector_tg as collector
 from . import config as tgcfg
 from . import publisher_tg as publisher
+from . import control as controlmod
 from . import remote_sync as remote
 from . import tracker
 from .store import TgStore, now_str
@@ -330,6 +331,12 @@ def route_get(handler, app, path: str, qs: dict) -> bool:
 def route_post(handler, app, path: str, body: dict) -> bool:
     if not path.startswith("/api/tg/"):
         return False
+    if path == "/api/tg/control":
+        action = str(body.get("action") or "").strip()
+        params = body.get("params") if isinstance(body.get("params"), dict) else body
+        r = controlmod.run_control(app.cfg, action, params)
+        handler._send(200 if r.get("ok") else 400, r)
+        return True
     if _remote_view(app):
         handler._err(403, "服务器托管中，当前控制台只读；请到服务器操作或等待自动任务")
         return True

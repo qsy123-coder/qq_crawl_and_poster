@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -392,6 +393,173 @@ def cmd_status(cfg: dict, args) -> dict:
     return build_status(cfg)
 
 
+def _cfg_path(args) -> Path:
+    return Path(getattr(args, "config", None) or tgcfg.DEFAULT_CONFIG)
+
+
+def _backup_cfg(args) -> str:
+    src = _cfg_path(args)
+    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+    dst = src.with_name(src.name + f".bak_{ts}")
+    try:
+        shutil.copy2(src, dst)
+        return str(dst)
+    except OSError:
+        return ""
+
+
+def _update_cfg_yaml(args, mutate) -> tuple[bool, str]:
+    path = _cfg_path(args)
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except Exception as e:
+        return False, f"读取配置失败: {e}"
+    tg = raw.setdefault("tg", {})
+    mutate(tg)
+    backup = _backup_cfg(args)
+    try:
+        path.write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    except Exception as e:
+        return False, f"写入配置失败: {e}"
+    return True, backup
+
+
+def _record_control(store: TgStore, action: str, ok: bool, detail) -> None:
+    rec = {"action": action, "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+           "ok": bool(ok), "detail": detail}
+    try:
+        store.set_setting("last_control", json.dumps(rec, ensure_ascii=False, default=str))
+    except Exception:
+        pass
+
+
+def _pick_next_post(store: TgStore):
+    """立即发布候选：最早到期 scheduled，其次 pending/approved 按 views/时间优先。"""
+    row = store.conn.execute(
+        "SELECT * FROM tg_posts WHERE status='scheduled' "
+        "ORDER BY scheduled_at ASC, id ASC LIMIT 1").fetchone()
+    if row:
+        return store.get(row["id"])
+    cands = store.pending_rows(1, statuses=("pending", "approved"))
+    return store.get(cands[0]["id"]) if cands else None
+
+
+async def _join_channel_async(tg: dict, channel: str) -> bool:
+    try:
+        from telethon import TelegramClient
+        from telethon.tl.functions.channels import JoinChannelRequest
+        from .collector_tg import _parse_proxy
+    except ImportError:
+        return False
+    api = tg.get("api") or {}
+    if not (api.get("api_id") and api.get("api_hash")):
+        return False
+    client = TelegramClient(str(tgcfg.resolve_path(api.get("session"), "data/tg/main")),
+                            int(api.get("api_id") or 0), str(api.get("api_hash") or ""),
+                            proxy=_parse_proxy(api.get("proxy") or ""))
+    try:
+        await client.connect()
+        try:
+            if not await client.is_user_authorized():
+                return False
+            ent = await client.get_entity(channel)
+            await client(JoinChannelRequest(ent))
+            return True
+        finally:
+            await client.disconnect()
+    except Exception as e:
+        log.warning("加入频道失败 %s: %s", channel, e)
+        return False
+
+
+def cmd_control(cfg: dict, args) -> dict:
+    tg = tgcfg.tg_cfg(cfg)
+    action = getattr(args, "action", "")
+    store = TgStore(tgcfg.resolve_path(tg.get("db"), "data/tg_feed.db"))
+    try:
+        if action in ("pause", "resume"):
+            paused = "1" if action == "pause" else "0"
+            store.set_setting("schedule_paused", paused)
+            _record_control(store, action, True, {"schedule_paused": paused == "1"})
+            return {"ok": True, "action": action, "schedule_paused": paused == "1"}
+        if action == "collect-now":
+            r = collector.run_collect(cfg, store)
+            _record_control(store, action, bool(r.get("ok")), r)
+            return {"ok": bool(r.get("ok")), "action": action, "result": r,
+                    **({"error": r.get("error")} if r.get("error") else {})}
+        if action == "publish-next":
+            p = _pick_next_post(store)
+            if not p:
+                _record_control(store, action, False, "no_candidate")
+                return {"ok": False, "action": action, "error": "没有可立即发布的帖子"}
+            r = publisher.publish_post(cfg, store, p["id"])
+            detail = {"post_id": p["id"], "source": p.get("source_channel"),
+                      "views": p.get("views") or 0, "result": r}
+            _record_control(store, action, bool(r.get("ok")), detail)
+            return {"ok": bool(r.get("ok")), "action": action, "post_id": p["id"],
+                    "msg_ids": r.get("msg_ids") or [], "views": p.get("views") or 0,
+                    **({"error": r.get("error")} if r.get("error") else {})}
+        if action == "set-config":
+            if args.max_per_day is not None and not (1 <= int(args.max_per_day) <= 200):
+                return {"ok": False, "error": "每日上限范围 1-200"}
+            if args.gap_minutes is not None and not (1 <= int(args.gap_minutes) <= 240):
+                return {"ok": False, "error": "间隔范围 1-240 分钟"}
+            import re
+            for v in (args.window_start, args.window_end):
+                if v and not re.match(r"^(?:[01]\d|2[0-3]):[0-5]\d$", v):
+                    return {"ok": False, "error": "窗口时间格式 HH:MM"}
+            def mutate(t):
+                pub = t.setdefault("publish", {})
+                if args.max_per_day is not None:
+                    pub["max_per_day"] = int(args.max_per_day)
+                if args.gap_minutes is not None:
+                    pub["auto_gap_minutes"] = int(args.gap_minutes)
+                w = list(pub.get("window") or ["08:10", "23:00"])
+                if args.window_start:
+                    w[0] = args.window_start
+                if args.window_end:
+                    w[1] = args.window_end
+                pub["window"] = w
+            ok, info = _update_cfg_yaml(args, mutate)
+            if not ok:
+                return {"ok": False, "error": info}
+            # 同步服务器 DB 里的可读配置（status 直接读 yaml，无需写 DB）
+            _record_control(store, action, True, {
+                "max_per_day": args.max_per_day, "gap_minutes": args.gap_minutes,
+                "window": [args.window_start, args.window_end], "backup": info})
+            return {"ok": True, "action": action, "backup": info}
+        if action == "source-toggle":
+            ch = collector.normalize_channel(args.channel or "")
+            if not ch:
+                return {"ok": False, "error": "频道不能为空"}
+            src = store.ensure_source(ch)
+            en = 1 if int(args.enabled) else 0
+            store.conn.execute("UPDATE tg_sources SET enabled=? WHERE channel=?", (en, ch))
+            store.conn.commit()
+            _record_control(store, action, True, {"channel": ch, "enabled": bool(en)})
+            return {"ok": True, "action": action, "channel": ch, "enabled": bool(en)}
+        if action == "source-add":
+            ch = collector.normalize_channel(args.channel or "")
+            if not ch:
+                return {"ok": False, "error": "频道不能为空"}
+            name = args.name or ""
+            joined = asyncio.run(_join_channel_async(tg, ch))
+            src = store.ensure_source(ch, name=name)
+            def mutate(t):
+                arr = t.get("sources") or []
+                have = {str(x.get("channel") if isinstance(x, dict) else x) for x in arr}
+                if ch not in have:
+                    arr.append({"channel": ch, "name": name, "enabled": True})
+                t["sources"] = arr
+            ok, info = _update_cfg_yaml(args, mutate)
+            _record_control(store, action, True, {"channel": ch, "name": name, "joined": joined})
+            return {"ok": True, "action": action, "channel": ch, "name": name,
+                    "joined": joined, "source": src}
+        return {"ok": False, "error": f"未知控制动作: {action}"}
+    finally:
+        store.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="tg_feed cron 单次任务入口")
     ap.add_argument("-c", "--config", default=None)
@@ -410,6 +578,23 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--keep", type=int, default=7)
     sub.add_parser("health", help="检查 session/Bot/频道/代理和计数")
     sub.add_parser("status", help="输出控制台看板状态 JSON（只读、不加锁）")
+    pc = sub.add_parser("control", help="控制台白名单控制命令")
+    cs = pc.add_subparsers(dest="action", required=True)
+    cs.add_parser("pause")
+    cs.add_parser("resume")
+    cs.add_parser("collect-now")
+    cs.add_parser("publish-next")
+    psc = cs.add_parser("set-config")
+    psc.add_argument("--max-per-day", type=int, default=None)
+    psc.add_argument("--gap-minutes", type=int, default=None)
+    psc.add_argument("--window-start", default=None)
+    psc.add_argument("--window-end", default=None)
+    pst = cs.add_parser("source-toggle")
+    pst.add_argument("--channel", required=True)
+    pst.add_argument("--enabled", type=int, required=True, choices=[0, 1])
+    psa = cs.add_parser("source-add")
+    psa.add_argument("--channel", required=True)
+    psa.add_argument("--name", default="")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, stream=sys.stderr,
                         format="%(asctime)s %(levelname)s %(name)s | %(message)s")
@@ -429,6 +614,8 @@ def main(argv: list[str] | None = None) -> int:
             r = cmd_collect(full_cfg, args)
         elif args.cmd == "backup":
             r = cmd_backup(full_cfg, args)
+        elif args.cmd == "control":
+            r = cmd_control(full_cfg, args)
         else:
             r = cmd_health(full_cfg, args)
         print(json.dumps(r, ensure_ascii=False, default=str))

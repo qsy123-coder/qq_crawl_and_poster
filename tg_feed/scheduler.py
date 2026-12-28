@@ -99,6 +99,10 @@ def tick(app, now: str | None = None, sender=None) -> dict:
     max_run = max(1, int(pub.get("max_per_run", 5) or 5))
     store = TgStore(tgcfg.resolve_path(tg.get("db"), "data/tg_feed.db"))
     try:
+        if store.get_setting("schedule_paused", "0") == "1":
+            return {"ok": True, "skipped": "paused", "count": 0, "auto_scheduled": 0,
+                    "published_today": published_today(store, (now or now_str())[:10]),
+                    "max_per_day": max_day}
         auto_sched = 0
         if pub.get("auto_approve", False):
             ar = auto_schedule_pending(store, app.cfg, now=now or now_str(),

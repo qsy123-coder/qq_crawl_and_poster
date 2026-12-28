@@ -1,6 +1,7 @@
 # TG 搬运控制台增强 PRD（今日看板 + 源统计 + 服务器健康 + 紧急控制）
 
 > 日期：2026-12-28
+> 实现状态：Phase 1 + Phase 2 已上线（2026-12-28）
 > 分支：待定（实现时从 `main` 切 `feat/tg-console-dashboard`）
 > 关联：`docs/tg-feed-server-schedule-plan.md`、`README_TG.md`、`tg_feed/`、`qq_feed/static/tg.*`
 > 需求澄清：已通过产品 skill 两轮问答确认（见 §0）

@@ -79,3 +79,10 @@ python -m unittest tests.test_tg_feed -v
 - 服务器 `python -m tg_feed.cron status`（只读、不加锁）输出 JSON：计数、published_today、配置、schedule_paused、subscribers（缓存 600s）、各源统计、recent_runs、cron_log_tail、下次计划。
 - 本机 `remote_sync` 每 15 秒拉 `status` 到 `data/tg_remote_status.json`；`GET /api/tg/dashboard` 聚合今日已发/排期时间线/待审优先队列/源统计/健康；`/tg` 顶部显示今日看板。
 - 紧急控制（立即采集/暂停排期/发下一条/改参数/源管理）为 Phase 2，见 `docs/tg-console-dashboard-prd.md`。
+
+## 控制台紧急控制（Phase 2，2026-12-28）
+
+- 服务器 `python -m tg_feed.cron control <action>`：`pause|resume`、`collect-now`、`publish-next`、`set-config --max-per-day N --gap-minutes N --window-start HH:MM --window-end HH:MM`、`source-toggle --channel @x --enabled 0|1`、`source-add --channel @x --name ...`。
+- 本机 `POST /api/tg/control` `{action, params}` → `tg_feed/control.py` 通过 SSH 白名单调用（参数校验 + shlex.quote）；只读镜像下该接口允许，其余写接口仍 403。
+- `/tg` 概览右侧「紧急控制」：立即采集 / 暂停·开启排期 / 立即发下一条 / 每日上限·间隔·窗口保存；来源详情：启用/停用、新增源。
+- `tg_settings.schedule_paused` 为暂停状态；`publish-next` 优先最早 scheduled，其次 pending/approved 按 views DESC、created_ts DESC；绕过发布窗口/每日上限（UI 二次确认）。

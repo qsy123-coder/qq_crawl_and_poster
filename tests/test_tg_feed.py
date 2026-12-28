@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import tempfile
 import unittest
+import yaml
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -754,6 +755,83 @@ class TestDashboard(TgBase):
         self.assertEqual(r["sources"][0]["max_views"], 42)
         self.assertIn("tick", r["next"])
         self.assertIn("cron_log_tail", r)
+
+
+class TestControl(TgBase):
+    def test_local_action_validation(self):
+        from tg_feed import control
+        self.assertEqual(control.build_action_args("pause", {})[0], ["pause"])
+        self.assertEqual(control.build_action_args("resume", {})[0], ["resume"])
+        self.assertEqual(control.build_action_args("collect_now", {})[0], ["collect-now"])
+        a, _ = control.build_action_args("update_config", {
+            "max_per_day": 30, "gap_minutes": 15, "window_start": "09:00", "window_end": "22:00"})
+        self.assertEqual(a, ["set-config", "--max-per-day", "30", "--gap-minutes", "15",
+                             "--window-start", "09:00", "--window-end", "22:00"])
+        with self.assertRaises(ValueError):
+            control.build_action_args("update_config", {"max_per_day": 999})
+        with self.assertRaises(ValueError):
+            control.build_action_args("update_config", {"window_start": "25:00"})
+        self.assertEqual(control.build_action_args("source_toggle", {"channel": "@abc", "enabled": 0})[0],
+                         ["source-toggle", "--channel", "@abc", "--enabled", "0"])
+        self.assertEqual(control.build_action_args("source_toggle", {"channel": "@abc", "enabled": 1})[0],
+                         ["source-toggle", "--channel", "@abc", "--enabled", "1"])
+        with self.assertRaises(ValueError):
+            control.build_action_args("source_add", {"channel": "@bad channel; rm -rf /"})
+        with self.assertRaises(ValueError):
+            control.build_action_args("drop_database", {})
+
+    def test_server_control_pause_resume_and_source_toggle(self):
+        from types import SimpleNamespace
+        from tg_feed import cron as tg_cron
+        self.store.ensure_source("@abc", name="ABC")
+        cfg = self.cfg
+        r = tg_cron.cmd_control(cfg, SimpleNamespace(action="pause", config=None))
+        self.assertTrue(r["ok"]); self.assertTrue(r["schedule_paused"])
+        self.assertEqual(self.store.get_setting("schedule_paused"), "1")
+        r = tg_cron.cmd_control(cfg, SimpleNamespace(action="resume", config=None))
+        self.assertEqual(self.store.get_setting("schedule_paused"), "0")
+        r = tg_cron.cmd_control(cfg, SimpleNamespace(action="source-toggle", config=None,
+                                                     channel="@abc", enabled=0))
+        self.assertTrue(r["ok"]); self.assertFalse(r["enabled"])
+        self.assertEqual(self.store.get_source("@abc")["enabled"], 0)
+
+    def test_server_control_set_config_and_backup(self):
+        from types import SimpleNamespace
+        from tg_feed import cron as tg_cron
+        tmp = Path(tempfile.mkdtemp(prefix="tgcfg_"))
+        try:
+            cfg_path = tmp / "config.yaml"
+            cfg = {"tg": {"db": str(self.tmp / "tg_feed.db"), "media_dir": str(self.tmp / "media"),
+                          "channel": {"id": "-1001", "bot_token": "T"},
+                          "publish": {"max_per_day": 40, "auto_gap_minutes": 20,
+                                      "window": ["08:10", "23:00"]}}}
+            cfg_path.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
+            args = SimpleNamespace(action="set-config", config=str(cfg_path),
+                                   max_per_day=30, gap_minutes=10,
+                                   window_start="09:00", window_end="22:00")
+            r = tg_cron.cmd_control(cfg, args)
+            self.assertTrue(r["ok"], r)
+            new = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+            pub = new["tg"]["publish"]
+            self.assertEqual(pub["max_per_day"], 30)
+            self.assertEqual(pub["auto_gap_minutes"], 10)
+            self.assertEqual(pub["window"], ["09:00", "22:00"])
+            self.assertTrue(any(x.name.startswith("config.yaml.bak_") for x in tmp.iterdir()))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_pick_next_post_prefers_scheduled_then_views(self):
+        from tg_feed import cron as tg_cron
+        p1, _ = self.store.add_post({"source_channel": "@a", "source_msg_id": 1,
+                                     "content_hash": "c1", "caption": "pending high",
+                                     "status": "pending", "views": 900})
+        p2, _ = self.store.add_post({"source_channel": "@a", "source_msg_id": 2,
+                                     "content_hash": "c2", "caption": "sched",
+                                     "status": "scheduled", "views": 10})
+        self.store.update(p2, scheduled_at="2026-02-01 10:00:00")
+        self.assertEqual(tg_cron._pick_next_post(self.store)["id"], p2)
+        self.store.update(p2, status="pending")
+        self.assertEqual(tg_cron._pick_next_post(self.store)["id"], p1)
 
 
 if __name__ == "__main__":

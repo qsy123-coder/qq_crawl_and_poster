@@ -97,7 +97,7 @@ def _run(cmd: list[str], timeout: int = 30) -> subprocess.CompletedProcess:
                           encoding="utf-8", errors="replace", **_hidden_kwargs())
 
 
-def fetch_once(cfg: dict, timeout: int = 30) -> dict:
+def fetch_once(cfg: dict, timeout: int = 30, include_media: bool = True) -> dict:
     r = remote_cfg(cfg)
     if not r["enabled"]:
         return {"ok": False, "skipped": "disabled"}
@@ -157,7 +157,7 @@ def fetch_once(cfg: dict, timeout: int = 30) -> dict:
         except Exception as e:
             out["status_ok"] = False
             out["status_error"] = str(e)[:200]
-        if r["sync_media"]:
+        if r["sync_media"] and include_media:
             try:
                 mcmd = f"sudo -u tgfeed tar -cf - -C {rdir.rstrip('/')}/data media"
                 cp3 = subprocess.run(

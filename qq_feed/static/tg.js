@@ -149,6 +149,47 @@
       <div class="row-item"><div class="row-main"><b>最近任务</b><div class="muted">${(h.recent_runs || []).length} 条记录</div></div></div>`;
   }
 
+  async function controlAct(action, params, confirmText) {
+    if (confirmText && !confirm(confirmText)) return null;
+    try {
+      const j = await api("/api/tg/control", { method: "POST", body: JSON.stringify({ action, params }) });
+      let msg = "操作成功";
+      if (action === "publish_next") msg = `已发布 #${j.post_id}（msg ${(j.msg_ids || []).join(",")}）`;
+      else if (action === "pause") msg = "已暂停自动排期";
+      else if (action === "resume") msg = "已开启自动排期";
+      else if (action === "collect_now") msg = "采集完成";
+      else if (action === "update_config") msg = "参数已保存";
+      else if (action === "source_toggle") msg = j.enabled ? "已启用源" : "已停用源";
+      else if (action === "source_add") msg = `已新增源 ${j.channel}${j.joined ? "（已加入）" : ""}`;
+      toast(msg);
+      await refresh();
+      return j;
+    } catch (e) { toast(e.message, true); return null; }
+  }
+
+  function bindOverviewControls(d) {
+    const h = d.health || {};
+    const on = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
+    on("ctlCollect", () => controlAct("collect_now", {}, "立即让服务器执行一轮增量采集？"));
+    on("ctlPause", () => controlAct(d.schedule_paused ? "resume" : "pause", {},
+      d.schedule_paused ? "开启自动排期？" : "暂停自动排期（不影响立即发下一条）？"));
+    on("ctlPublish", () => controlAct("publish_next", {},
+      `立即发布下一条（忽略窗口/每日上限）？\n当前排期 ${d.counts?.scheduled ?? 0} 条，待审 ${d.counts?.pending ?? 0} 条`));
+    on("ctlSave", () => {
+      const params = {
+        max_per_day: $("ctlMax").value.trim(),
+        gap_minutes: $("ctlGap").value.trim(),
+        window_start: $("ctlWinS").value.trim(),
+        window_end: $("ctlWinE").value.trim(),
+      };
+      controlAct("update_config", params, "保存发布参数到服务器 config.yaml？");
+    });
+    if ($("ctlMax")) $("ctlMax").value = d.max_per_day ?? "";
+    if ($("ctlGap")) $("ctlGap").value = d.gap_minutes ?? "";
+    if ($("ctlWinS")) $("ctlWinS").value = (d.window || [])[0] || "";
+    if ($("ctlWinE")) $("ctlWinE").value = (d.window || [])[1] || "";
+  }
+
   function renderOverview() {
     const d = state.dash || {};
     const h = d.health || {};
@@ -186,7 +227,26 @@
           <div><span>同步</span> <b>${esc(d.remote?.sync_at || "—")}</b></div>
         </div>
       </div>
+      ${state.config.remote_view ? `<div class="card-block">
+        <div class="card-head"><h3>紧急控制</h3><span class="card-hint">SSH 白名单</span></div>
+        <div class="form-row">
+          <button class="btn primary small" id="ctlCollect">立即采集</button>
+          <button class="btn ghost small" id="ctlPause">${d.schedule_paused ? "开启排期" : "暂停排期"}</button>
+          <button class="btn ghost small" id="ctlPublish">立即发下一条</button>
+        </div>
+        <div class="fields">
+          <label class="field"><span>每日上限</span><input class="input" id="ctlMax" type="number" min="1" max="200"></label>
+          <label class="field"><span>间隔分钟</span><input class="input" id="ctlGap" type="number" min="1" max="240"></label>
+          <label class="field"><span>窗口开始</span><input class="input" id="ctlWinS" placeholder="08:10"></label>
+          <label class="field"><span>窗口结束</span><input class="input" id="ctlWinE" placeholder="23:00"></label>
+        </div>
+        <div class="form-row">
+          <button class="btn ghost small" id="ctlSave">保存参数</button>
+          <span class="hint">发布参数修改会写入服务器 config.yaml 并自动备份</span>
+        </div>
+      </div>` : ""}
       <div class="tg-right-empty">从左侧选择一个帖子查看详情。</div>`;
+    if (state.config.remote_view) bindOverviewControls(d);
   }
 
   function renderPost(p) {
@@ -286,7 +346,31 @@
           <div><span>最近入库</span> <b>${esc(x.last_title || "-")}</b></div>
         </div>
       </div>
-      ${x.last_error ? `<div class="card-block"><div class="card-head"><h3>上次错误</h3></div><p class="err-text">${esc(x.last_error)}</p></div>` : ""}`;
+      ${x.last_error ? `<div class="card-block"><div class="card-head"><h3>上次错误</h3></div><p class="err-text">${esc(x.last_error)}</p></div>` : ""}
+      <div class="card-block">
+        <div class="card-head"><h3>源管理</h3><span class="card-hint">SSH 白名单</span></div>
+        <div class="form-row">
+          <button class="btn ghost small" id="srcToggle">${x.enabled ? "停用该源" : "启用该源"}</button>
+        </div>
+        <div class="form-row">
+          <input class="input w-260" id="srcNewChannel" placeholder="@新源频道">
+          <input class="input narrow" id="srcNewName" placeholder="备注名">
+          <button class="btn ghost small" id="srcAddBtn">新增源</button>
+        </div>
+      </div>`;
+    if (state.config.remote_view) {
+      const tgBtn = $("srcToggle");
+      if (tgBtn) tgBtn.addEventListener("click", () => controlAct("source_toggle",
+        { channel: x.channel, enabled: x.enabled ? 0 : 1 },
+        x.enabled ? `停用源 ${x.channel}？` : `启用源 ${x.channel}？`));
+      const addBtn = $("srcAddBtn");
+      if (addBtn) addBtn.addEventListener("click", () => {
+        const ch = $("srcNewChannel").value.trim();
+        const name = $("srcNewName").value.trim();
+        if (!ch) { toast("请填写源频道", true); return; }
+        controlAct("source_add", { channel: ch, name }, `新增并加入源 ${ch}？`);
+      });
+    }
   }
 
   function renderHealthRight() {
