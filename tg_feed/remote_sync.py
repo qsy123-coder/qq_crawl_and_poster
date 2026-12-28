@@ -68,9 +68,21 @@ def _write_status(**kw) -> None:
         pass
 
 
+def _hidden_kwargs() -> dict:
+    """Windows 下 pythonw 启动 ssh/scp 时不弹出黑色终端窗口。"""
+    kw = {"stdin": subprocess.DEVNULL}
+    if os.name == "nt":
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 0
+        kw["startupinfo"] = si
+        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    return kw
+
+
 def _run(cmd: list[str], timeout: int = 30) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                          encoding="utf-8", errors="replace")
+                          encoding="utf-8", errors="replace", **_hidden_kwargs())
 
 
 def fetch_once(cfg: dict, timeout: int = 30) -> dict:
@@ -113,7 +125,7 @@ def fetch_once(cfg: dict, timeout: int = 30) -> dict:
                 mcmd = f"sudo -u tgfeed tar -cf - -C {rdir.rstrip('/')}/data media"
                 cp3 = subprocess.run(
                     ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, mcmd],
-                    capture_output=True, timeout=max(timeout, 45))
+                    capture_output=True, timeout=max(timeout, 45), **_hidden_kwargs())
                 if cp3.returncode == 0 and cp3.stdout and len(cp3.stdout) < 80 * 1024 * 1024:
                     base = tgcfg.ROOT / "data" / "tg"
                     base.mkdir(parents=True, exist_ok=True)
