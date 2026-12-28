@@ -77,6 +77,7 @@ def post_json(app, p: dict, full: bool = False) -> dict:
         "published_at": p.get("published_at") or "",
         "published_msg_id": p.get("published_msg_id") or "",
         "attempts": p.get("attempts") or 0,
+        "views": p.get("views") or 0,
         "last_error": p.get("last_error") or "",
         "media_count": len(media),
         "media": media,

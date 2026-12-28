@@ -126,6 +126,16 @@ async def _save_message_thumb(client, msg, media_dir: Path, sub: str, tg: dict) 
     return ""
 
 
+def _msg_views(grp: list) -> int:
+    vals = []
+    for m in grp:
+        try:
+            vals.append(int(getattr(m, "views", 0) or 0))
+        except (TypeError, ValueError):
+            pass
+    return max(vals) if vals else 0
+
+
 def _media_size(m) -> int:
     med = getattr(m, "media", None)
     if not med:
@@ -197,6 +207,7 @@ async def _collect_one(cfg: dict, store: TgStore, client, source: str,
                     pid, st = store.add_post({
                         "source_channel": spec, "source_msg_id": gid, "content_hash": "",
                         "caption": cap, "status": "rejected", "created_ts": ts0,
+                        "views": _msg_views(grp),
                         "raw": {"source_url": f"https://t.me/{username}/{gid}",
                                 "banned": reason, "forward": True,
                                 "msg_ids": [int(getattr(m, "id", 0)) for m in grp]}})
@@ -222,6 +233,7 @@ async def _collect_one(cfg: dict, store: TgStore, client, source: str,
                     "source_channel": spec, "source_msg_id": gid, "content_hash": chash,
                     "caption": cap, "media": [media_entry],
                     "local_media": [], "status": "pending", "created_ts": ts0,
+                    "views": _msg_views(grp),
                     "raw": {"source_url": f"https://t.me/{username}/{gid}",
                             "forward": True, "msg_ids": ids,
                             "grouped": bool(getattr(grp[0], "grouped_id", None)),
@@ -269,7 +281,7 @@ async def _collect_one(cfg: dict, store: TgStore, client, source: str,
             pid, st = store.add_post({
                 "source_channel": spec, "source_msg_id": gid, "content_hash": "",
                 "caption": processor.clean_caption(caption_raw), "status": "rejected",
-                "created_ts": ts0,
+                "created_ts": ts0, "views": _msg_views(grp),
                 "raw": {"source_url": f"https://t.me/{username}/{gid}", "banned": reason},
             })
             if st == "inserted":
@@ -314,7 +326,7 @@ async def _collect_one(cfg: dict, store: TgStore, client, source: str,
         pid, st = store.add_post({
             "source_channel": spec, "source_msg_id": gid, "content_hash": chash,
             "caption": cap, "media": media_meta, "local_media": local_media,
-            "status": "pending", "created_ts": ts,
+            "status": "pending", "created_ts": ts, "views": _msg_views(grp),
             "raw": {"source_url": f"https://t.me/{username}/{gid}",
                     "grouped": bool(getattr(grp[0], "grouped_id", None)),
                     "media_count": len(local_media)},
@@ -455,6 +467,66 @@ def backfill_forward_thumbs(cfg: dict, store: TgStore, limit: int = 200) -> dict
     return {"ok": True, "updated": updated, "candidates": len(need)}
 
 
+def backfill_views(cfg: dict, store: TgStore, limit: int = 500) -> dict:
+    """从 Telegram 源消息回填 tg_posts.views / created_ts（用于按播放量排序）。"""
+    tg = tgcfg.tg_cfg(cfg)
+    rows = [dict(r) for r in store.conn.execute(
+        "SELECT * FROM tg_posts WHERE COALESCE(views,0)=0 ORDER BY id LIMIT ?", (int(limit),))]
+    if not rows:
+        return {"ok": True, "updated": 0, "candidates": 0}
+    # 按源分组取 msg id 列表
+    by_src: dict[str, list[tuple[int, list[int]]]] = {}
+    for d in rows:
+        raw = {}
+        try:
+            raw = json.loads(d.get("raw_json") or "{}")
+        except Exception:
+            pass
+        ids = [int(x) for x in (raw.get("msg_ids") or [d.get("source_msg_id") or 0]) if int(x or 0) > 0]
+        src = normalize_channel(d.get("source_channel") or "")
+        if ids and src:
+            by_src.setdefault(src, []).append((int(d["id"]), ids))
+
+    async def _run():
+        try:
+            from telethon import TelegramClient
+        except ImportError as e:
+            raise RuntimeError("缺少 telethon") from e
+        api = tg.get("api") or {}
+        client = TelegramClient(str(tgcfg.resolve_path(api.get("session"), "data/tg/main")),
+                                int(api.get("api_id") or 0), str(api.get("api_hash") or ""),
+                                proxy=_parse_proxy(api.get("proxy") or ""))
+        await client.connect()
+        updated = 0
+        try:
+            if not await client.is_user_authorized():
+                return 0
+            for src, items in by_src.items():
+                try:
+                    ent = await client.get_entity(int(src) if src.lstrip("-").isdigit() else src)
+                    all_ids = sorted({i for _, ids in items for i in ids})
+                    msgs = await client.get_messages(ent, ids=all_ids)
+                    msgs = msgs if isinstance(msgs, list) else [msgs]
+                    mmap = {int(m.id): m for m in msgs if m is not None}
+                    for pid, ids in items:
+                        ms = [mmap[i] for i in ids if i in mmap]
+                        if not ms:
+                            continue
+                        views = max((int(getattr(m, "views", 0) or 0) for m in ms), default=0)
+                        d = next(m.date for m in ms if getattr(m, "date", None))
+                        ts = int(d.timestamp()) if d else 0
+                        store.update(pid, views=views, created_ts=ts)
+                        updated += 1
+                except Exception as e:
+                    log.warning("回填播放量失败 %s: %s", src, e)
+        finally:
+            await client.disconnect()
+        return updated
+
+    updated = asyncio.run(_run())
+    return {"ok": True, "updated": updated, "candidates": len(rows)}
+
+
 def run_collect(cfg: dict, store: TgStore, source: str | None = None, limit: int | None = None,
                 dry_run: bool = False, backfill: int = 0,
                 photos_only: bool = False) -> dict:
@@ -507,6 +579,8 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("sources", help="列出已登记源频道")
     pth = sub.add_parser("thumbs", help="给转发视频补下载缩略图")
     pth.add_argument("--limit", type=int, default=200)
+    pvw = sub.add_parser("views", help="从源消息回填播放量 views（按播放量排序用）")
+    pvw.add_argument("--limit", type=int, default=500)
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     cfg = tgcfg.load(args.config)
@@ -522,6 +596,9 @@ def main(argv: list[str] | None = None) -> None:
             return
         if args.cmd == "thumbs":
             print(backfill_forward_thumbs(cfg, store, limit=args.limit))
+            return
+        if args.cmd == "views":
+            print(backfill_views(cfg, store, limit=args.limit))
             return
         r = run_collect(cfg, store, args.source, args.limit or None, args.dry_run,
                         backfill=args.backfill, photos_only=args.photos_only)

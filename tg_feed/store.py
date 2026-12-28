@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS tg_posts(
   last_error TEXT DEFAULT '',
   created_at TEXT,
   created_ts INTEGER DEFAULT 0,
+  views INTEGER DEFAULT 0,
   reviewed_at TEXT,
   rejected_at TEXT,
   raw_json TEXT DEFAULT '{}'
@@ -82,7 +83,7 @@ CREATE TABLE IF NOT EXISTS tg_settings(
 POST_FIELDS = {
     "caption", "tags", "status", "scheduled_at", "published_at", "published_msg_id",
     "attempts", "last_error", "reviewed_at", "rejected_at", "media_json", "local_media",
-    "content_hash", "raw_json",
+    "content_hash", "raw_json", "views",
 }
 
 
@@ -111,6 +112,12 @@ class TgStore:
         except sqlite3.Error:
             pass
         self.conn.executescript(SCHEMA)
+        try:
+            cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(tg_posts)")}
+            if "views" not in cols:
+                self.conn.execute("ALTER TABLE tg_posts ADD COLUMN views INTEGER DEFAULT 0")
+        except sqlite3.Error:
+            pass
         self.conn.commit()
 
     def close(self) -> None:
@@ -202,8 +209,8 @@ class TgStore:
         cur = self.conn.execute("""
             INSERT INTO tg_posts(source_channel, source_msg_id, content_hash, caption,
                                  media_json, local_media, tags, status, scheduled_at,
-                                 created_at, created_ts, raw_json)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                                 created_at, created_ts, views, raw_json)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
         """, (
             src, smid, chash, str(post.get("caption") or ""),
             json.dumps(post.get("media") or [], ensure_ascii=False),
@@ -212,6 +219,7 @@ class TgStore:
             str(post.get("status") or "pending"),
             post.get("scheduled_at"),
             now_str(), int(post.get("created_ts") or 0),
+            int(post.get("views") or 0),
             json.dumps(post.get("raw") or {}, ensure_ascii=False),
         ))
         self.conn.commit()
@@ -291,9 +299,11 @@ class TgStore:
                            reviewed_at=now_str(), last_error="")
 
     def pending_rows(self, limit: int = 100, statuses: tuple = ("pending",)) -> list[dict]:
+        """待审/已通过队列：按播放量降序 → 发布时间最新 → id 升序。"""
         marks = ",".join("?" for _ in statuses)
         rows = self.conn.execute(
-            f"SELECT * FROM tg_posts WHERE status IN ({marks}) ORDER BY id ASC LIMIT ?",
+            f"SELECT * FROM tg_posts WHERE status IN ({marks}) "
+            f"ORDER BY COALESCE(views,0) DESC, COALESCE(created_ts,0) DESC, id ASC LIMIT ?",
             (*statuses, int(limit))).fetchall()
         return [dict(r) for r in rows]
 

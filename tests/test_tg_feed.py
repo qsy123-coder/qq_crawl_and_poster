@@ -543,6 +543,18 @@ class TestBatch(TgBase):
         times = sorted(x["scheduled_at"] for x in rows)
         self.assertEqual(times, ["2026-02-01 10:01:00", "2026-02-01 10:06:00", "2026-02-01 10:11:00"])
 
+    def test_priority_views_then_newest(self):
+        ids = {}
+        cases = [(10, 100, 100), (11, 500, 50), (12, 500, 200), (13, 50, 999)]
+        for smid, views, cts in cases:
+            pid, _ = self.store.add_post({
+                "source_channel": "@s", "source_msg_id": smid,
+                "content_hash": f"v{smid}", "caption": f"p{smid}",
+                "status": "pending", "views": views, "created_ts": cts})
+            ids[smid] = pid
+        rows = self.store.pending_rows(10)
+        self.assertEqual([r["source_msg_id"] for r in rows], [12, 11, 10, 13])
+
     def test_auto_schedule_daily_limit(self):
         self._mk(3)
         cfg = dict(self.cfg, publish={"auto_gap_minutes": 5, "max_per_day": 2})

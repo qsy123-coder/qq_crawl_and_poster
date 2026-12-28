@@ -108,7 +108,7 @@
         ${thumb}
         <div class="card-body">
           <div class="t">${esc(cap)}</div>
-          <div class="m"><span>#${p.id}</span><span>${esc(p.source_channel)}</span><span>${p.media_count} 媒体</span></div>
+          <div class="m"><span>#${p.id}</span><span>${esc(p.source_channel)}</span><span>${p.media_count} 媒体</span><span>👁 ${p.views || 0}</span></div>
           <div class="m"><span class="badge">${esc(STATUS_LABEL[p.status] || p.status)}</span><span>${esc(p.created_at || "")}</span></div>
         </div>
         <div class="card-actions"></div>
