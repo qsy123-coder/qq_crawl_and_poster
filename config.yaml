@@ -1,139 +1,173 @@
-# QQ频道采集 + 定时发布
 source:
-  # 兼容旧字段：没配 guilds 时用这里
-  guild_number: "pd12123123"
-  guild_id: "50533601781536434"
-  share_url: "https://pd.qq.com/s/61lje2d89n"
-  max_pages_per_crawl: 5      # 每轮翻 5 页 = 50 条，够 30 分钟增量
+  guild_number: pd12123123
+  guild_id: '50533601781536434'
+  share_url: https://pd.qq.com/s/61lje2d89n
+  max_pages_per_crawl: 5
   count_per_page: 10
   guilds:
-    - name: "美少女鉴赏家"
-      guild_number: "pd12123123"
-      share_url: "https://pd.qq.com/s/61lje2d89n"
-    - name: "Cosplay漫展二次元社区"
-      guild_number: "Cosplay001"
-      share_url: "https://pd.qq.com/s/8ompq6d7i9"
-    - name: "Cosplay漫展二次元JK三坑"
-      guild_number: "96d8ukx246"
-      share_url: "https://pd.qq.com/s/0q8ar94xe6"
-    - name: "Cosplay二次元漫展穿搭社区"
-      guild_number: "vgvt320h95"
-      share_url: "https://pd.qq.com/s/50lbl38sh5"
-    - name: "cosplay美女jk"
-      guild_number: "meinvshuaige"
-      share_url: "https://pd.qq.com/s/b20uj6dgh7"
-
+  - name: 美少女鉴赏家
+    guild_number: pd12123123
+    share_url: https://pd.qq.com/s/61lje2d89n
+  - name: Cosplay漫展二次元社区
+    guild_number: Cosplay001
+    share_url: https://pd.qq.com/s/8ompq6d7i9
+  - name: Cosplay漫展二次元JK三坑
+    guild_number: 96d8ukx246
+    share_url: https://pd.qq.com/s/0q8ar94xe6
+  - name: Cosplay二次元漫展穿搭社区
+    guild_number: vgvt320h95
+    share_url: https://pd.qq.com/s/50lbl38sh5
+  - name: cosplay美女jk
+    guild_number: meinvshuaige
+    share_url: https://pd.qq.com/s/b20uj6dgh7
 target:
-  guild_number: "pd78757535"
-  guild_id: "655241334099809978"
-  share_url: "https://pd.qq.com/s/gjtfp3w9m4?b=5"
-  section: ""                 # 目标版块名，留空=不选择版块
+  guild_number: pd78757535
+  guild_id: '655241334099809978'
+  share_url: https://pd.qq.com/s/gjtfp3w9m4?b=5
+  section: ''
   auto_publish: true
   max_images_per_post: 9
-  attach_video: true          # 连视频一起上传（抖音来源需要；慢、易失败）
-
+  attach_video: true
 account:
-  uin: "2175075194"          # 兼容旧字段；accounts 存在时以 accounts 为准
-
+  uin: '2175075194'
 accounts:
-  - uin: "2175075194"
-    name: "主号"
-    profile_dir: "data/profile_2175075194"
-    enabled: true
-    max_per_day: 4           # 这个号每个运营日最多发几条
-    gap_minutes: 90          # 这个号两条之间至少间隔多久
-    proxy: ""                # 该号固定出口代理，如 http://127.0.0.1:7891 或 socks5://user:pass@host:port
-    proxy_expected_ip: ""    # 可选：期望的出口 IP，用于校验
-
+- uin: '2175075194'
+  name: 主号
+  profile_dir: data/profile_2175075194
+  enabled: true
+  max_per_day: 4
+  gap_minutes: 90
+  proxy: ''
+  proxy_expected_ip: ''
 douyin:
   enabled: true
-  profile_dir: "data/profile_douyin"   # 抖音单独一个 profile，和 QQ 登录态隔离
-  max_videos_per_user: 20              # 每轮最多入库多少条新视频
+  profile_dir: data/profile_douyin
+  max_videos_per_user: 20
   users:
-    - name: "鹿鹿"
-      url: "https://www.douyin.com/user/MS4wLjABAAAASEjurPOUAK4Dk33fGY1O5eizULj15B-hobU2DgAPAmN3k1wGp9KNClaXWzbNxZE3?from_tab_name=main"
-      enabled: true
-
+  - name: 鹿鹿
+    url: https://www.douyin.com/user/MS4wLjABAAAASEjurPOUAK4Dk33fGY1O5eizULj15B-hobU2DgAPAmN3k1wGp9KNClaXWzbNxZE3?from_tab_name=main
+    enabled: true
 browser:
-  channel: "chrome"           # chrome | msedge
-  headless: true              # 全程无头，不弹窗（登录/检测按此开关；发布见 headless_publish）
-  profile_dir: "data/profile_2175075194"
+  channel: chrome
+  headless: true
+  profile_dir: data/profile_2175075194
   slow_mo_ms: 60
-  viewport: {width: 1440, height: 900}
-  fingerprint: true           # 每号独立稳定指纹（viewport/UA/硬件/WebGL/Canvas/WebRTC）
-  headless_publish: true      # 发布/检测/扫码全程无头，不弹任何浏览器窗口
-
+  viewport:
+    width: 1440
+    height: 900
+  fingerprint: true
+  headless_publish: true
 crawl:
   interval_minutes: 30
-  request_delay: [0.8, 1.8]
-
+  request_delay:
+  - 0.8
+  - 1.8
 publish:
   poll_seconds: 60
-  gap_minutes: 90             # 同一个号两条之间至少 90 分钟（防风控）
-  jitter_minutes: 20          # 时间随机抖动 ±20 分钟
-  stale_grace_minutes: 5      # 到点 5 分钟还没发出去就压缩重排进当天剩余窗口
-  daily_window: ["12:30", "01:00"]   # 运营日窗口：12:30 → 次日 01:00（跨零点算前一天）
-  daily_target: 16            # 最高档目标；实际目标由 ramp 状态机控制 8→10→12→14→16
-  max_per_day: 4              # 没有 accounts 配置时的兜底额度（单号上限）
-  retry_max: 4                # 发布失败最多尝试几次（之后判失败并自动补位）
-  retry_delay_minutes: 15     # 缺少 retry_delays_minutes 时的兜底间隔
-  retry_delays_minutes: [2, 5, 15]   # 超时重试序列：第 N 次失败后几分钟重试
-  publish_click_retries: 3    # 点发表后没触发请求（上传未完成的空点击）时当场重点几次
-  upload_timeout_seconds: 240 # 等待图片上传达到 100%（单张 2MB 经代理约 10-20s）
+  gap_minutes: 90
+  jitter_minutes: 20
+  stale_grace_minutes: 5
+  daily_window:
+  - '12:30'
+  - 01:00
+  daily_target: 16
+  max_per_day: 4
+  retry_max: 4
+  retry_delay_minutes: 15
+  retry_delays_minutes:
+  - 2
+  - 5
+  - 15
+  publish_click_retries: 3
+  upload_timeout_seconds: 240
   timeout_seconds: 90
-  ramp:                       # 阶梯爬坡 + 风控熔断（见 qq_feed/ramp.py）
+  ramp:
     enabled: true
-    stages: [8, 10, 12, 14, 16]
+    stages:
+    - 8
+    - 10
+    - 12
+    - 14
+    - 16
     days_per_stage: 2
     pause_hours: 24
-
 web:
-  host: "127.0.0.1"
+  host: 127.0.0.1
   port: 8788
-
 storage:
-  db: "data/qq_feed.db"
-  media_dir: "data/media"
-  log_dir: "logs"
-
+  db: data/qq_feed.db
+  media_dir: data/media
+  log_dir: logs
 login:
-  check_hours: 2              # 每 2 小时静默检测一次登录态，掉线及时提示
-  expire_warn_hours: 12       # 登录票据（pd.qq.com 固定 48 小时）剩余不足这么多小时就在面板提醒续扫
-
+  check_hours: 2
+  expire_warn_hours: 12
 merged:
-  source_uin: "3372543343"       # 采集账号（在源群）
-  send_uin: "2175075194"         # 默认投递号（允许投递：2175075194 / 1420286242）
-  source_group: "1127523449"     # 源群
-  relay_group: "1126407594"      # 消息中转群
-  stage_group: "1126407594"      # 私聊投递的中转群（先发这里再原生转发，电脑端才能正常显示）
-  attribution_uin: "3092213701"  # 署名账号：固定 3092213701（必须登录过才能两段式投递）
-  attribution_nick: "Fiona"     # 记录里显示的昵称
-  staged_delivery: true           # 两段式：署名号准备 → 投递号原生转发（电脑端可读）
-  schedule:                       # 合并记录定时排期
-    enabled: true                 # 总开关（页面也可暂停）
-    uin: "2175075194"             # 默认投递号
-    accounts: ["2175075194", "1420286242"]   # 允许投递账号（仅这两个；337/309 已禁用）
-    gap_minutes: 90               # 两条之间至少 90 分钟
-    jitter_minutes: 20            # ±20 分钟抖动
-    window: ["12:30", "23:00"]    # 每日窗口（中午 12:30 后，配合每天 12 点后开机）
-    max_per_day: 6                # 每个投递号每天最多几条（2026-12-17 4→6）
-  onebot:                         # 便携端 NapCat（与旧 bots/napcat 隔离，专用 3001）
-    base_url: "http://127.0.0.1:3001"
-  filter_group: "741167997"      # 聊天记录手动筛选群
-  napcat_dir: 'F:/Projects/qq_crawl_and_poster/vendor/snowcat/qqportable'
-
+  source_uin: '3372543343'
+  send_uin: '2175075194'
+  source_group: '1127523449'
+  relay_group: '1126407594'
+  stage_group: '1126407594'
+  attribution_uin: '3092213701'
+  attribution_nick: Fiona
+  staged_delivery: true
+  schedule:
+    enabled: true
+    uin: '2175075194'
+    accounts:
+    - '2175075194'
+    - '1420286242'
+    gap_minutes: 90
+    jitter_minutes: 20
+    window:
+    - '12:30'
+    - '23:00'
+    max_per_day: 6
+  onebot:
+    base_url: http://127.0.0.1:3001
+  filter_group: '741167997'
+  napcat_dir: F:/Projects/qq_crawl_and_poster/vendor/snowcat/qqportable
 proxy_pool:
-  clash_exe: "F:/Clash Verge/clash-verge.exe"
-  controller: "http://127.0.0.1:9097"
-  secret: "set-your-secret"
-  config_path: "C:/Users/WINDOWS11/AppData/Roaming/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml"
+  clash_exe: F:/Clash Verge/clash-verge.exe
+  controller: http://127.0.0.1:9097
+  secret: set-your-secret
+  config_path: C:/Users/WINDOWS11/AppData/Roaming/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml
   watch: true
-
-# 频道扩展：自动发现男粉向活跃频道 → 自动加入 → 复用内容库低频发帖
 expand:
   enabled: false
   discover:
-    keywords: ["二次元", "ACG", "动漫", "动漫壁纸", "动漫头像", "番剧", "漫画", "漫展", "cosplay", "galgame", "美少女游戏", "男性向", "视觉小说", "同人", "插画", "画师", "手办", "模玩", "谷子", "痛包", "vtuber", "虚拟主播", "宅舞", "原神", "崩坏星穹铁道", "绝区零", "鸣潮", "明日方舟", "蔚蓝档案", "碧蓝航线", "初音未来", "东方Project"]
+    keywords:
+    - 二次元
+    - ACG
+    - 动漫
+    - 动漫壁纸
+    - 动漫头像
+    - 番剧
+    - 漫画
+    - 漫展
+    - cosplay
+    - galgame
+    - 美少女游戏
+    - 男性向
+    - 视觉小说
+    - 同人
+    - 插画
+    - 画师
+    - 手办
+    - 模玩
+    - 谷子
+    - 痛包
+    - vtuber
+    - 虚拟主播
+    - 宅舞
+    - 原神
+    - 崩坏星穹铁道
+    - 绝区零
+    - 鸣潮
+    - 明日方舟
+    - 蔚蓝档案
+    - 碧蓝航线
+    - 初音未来
+    - 东方Project
     min_members: 200
     max_members: 100000
     min_weekly_posts: 10
@@ -143,82 +177,91 @@ expand:
     min_score: 40
   max_join_per_account_day: 3
   max_accounts_per_channel: 1
-  max_posts_per_account_day: 50   # 单号每日扩展上限硬顶（实际默认/每号覆盖见 schedule/账号额度）
+  max_posts_per_account_day: 50
   min_post_gap_minutes: 60
   channel_republish_days: 0
-  join_delay_seconds: [20, 45]
-  target_section: ""           # 新频道必选版块时优先选这个名称；留空自动选分享/美图类
-  trailer_image: data/media/expand/link_white_center.png   # 扩展帖子末尾默认附加的引流图
-  traffic_text: "（AI角色女友/漫画）↓"   # 扩展帖子正文末尾预设引流文案
+  join_delay_seconds:
+  - 20
+  - 45
+  target_section: ''
+  trailer_image: data/media/expand/link_white_center.png
+  traffic_text: （AI角色女友/漫画）↓
   post_retry_max: 3
   post_retry_minutes: 20
-  schedule:                    # 频道扩展排期（参考发布台；所有账号同时用于主频道+扩展，保守限频）
+  schedule:
     enabled: true
-    window: ["12:30", "00:00"]   # 扩展发帖窗口（到当天午夜 0 点）
-    gap_minutes: 90              # 同账号扩展帖最小间隔（与主频道账号间隔一致；120 会和主频道排期撞死只能排 48/60）
-    jitter_minutes: 20           # 每次间隔随机抖动上限
-    max_per_account_day: 3       # 每号每天扩展发帖额度（默认 3 条/号/天，与主频道并行）
-    max_total_per_day: 12        # 所有账号每天扩展发帖总上限（4 号 × 3 条）
-    lookahead_days: 14           # 向前排几天
-    main_guard_minutes: 60       # 主频道发帖前后多少分钟内不排扩展帖
-    risk_pause_hours: 6          # 遇到验证码/风控时暂停该账号扩展多久
-    stale_grace_minutes: 15      # 排期到期后还能等多久，超时自动重排
-    min_lead_minutes: 3          # 新排期距离当前至少多少分钟
-    respect_account_cap: false   # 扩展与主频道并行，不再共用主频道 max_per_day 上限
-    retry_delays_minutes: [15, 30, 60]
-
-# Telegram 搬运 / 审核 / 发布（tg_feed）
+    window:
+    - '12:30'
+    - 00:00
+    gap_minutes: 90
+    jitter_minutes: 20
+    max_per_account_day: 3
+    max_total_per_day: 12
+    lookahead_days: 14
+    main_guard_minutes: 60
+    risk_pause_hours: 6
+    stale_grace_minutes: 15
+    min_lead_minutes: 3
+    respect_account_cap: false
+    retry_delays_minutes:
+    - 15
+    - 30
+    - 60
 tg:
   enabled: true
   db: data/tg_feed.db
   media_dir: data/tg/media
   api:
-    api_id: 2040                   # 先用 Telegram Desktop 公开 API 凭证；my.telegram.org 冷却后换自己的
-    api_hash: "b18441a1ff607e10a989891a5462e627"
-    session: data/tg/main          # Telethon session 文件（相对项目根）
-    proxy: "http://127.0.0.1:7897"
+    api_id: 2040
+    api_hash: b18441a1ff607e10a989891a5462e627
+    session: data/tg/main
+    proxy: http://127.0.0.1:7897
   sources:
-    - channel: "@R18_3D2DMMD"
-      name: "二次元涩涩（2D3D同人动漫）"
-      enabled: true
-    - channel: "@bctrfx"
-      name: "重生之涩涩同人分享"
-      enabled: true
-    - channel: "@libraryNSFW1"
-      name: "二次元mmd/galgame cg分享"
-      enabled: true
+  - channel: '@R18_3D2DMMD'
+    name: 二次元涩涩（2D3D同人动漫）
+    enabled: true
+  - channel: '@bctrfx'
+    name: 重生之涩涩同人分享
+    enabled: true
+  - channel: '@libraryNSFW1'
+    name: 二次元mmd/galgame cg分享
+    enabled: true
   channel:
-    id: "-1005803047315"           # 目标频道 numeric id（-100...）或 @username
-    username: "sese_channel"
-    bot_token: ""                  # 放 data/tg_secrets.yaml（已 gitignore）
-    discussion_group: "@sese_talk"   # 讨论群 https://t.me/sese_talk
-    website_url: "https://soramy.com/"   # AI 酒馆网站，用于 ?start= 归因
-    signature: "@sese_channel"
-    ad_text: "更多二次元内容请访问：soramy.com"
+    id: '-1005803047315'
+    username: sese_channel
+    bot_token: ''
+    discussion_group: '@sese_talk'
+    website_url: https://soramy.com/
+    signature: '@sese_channel
+
+      #二次元 #动漫 #3D同人 #Cosplay #美少女 #AI酒馆'
+    ad_text: 更多二次元内容请访问：soramy.com
     nsfw: true
   collect:
     default_limit: 100
     max_side: 1600
     jpeg_quality: 86
     max_media_mb: 20
-    include_videos: false          # 下载模式开关（video_mode 为空时生效）
-    video_mode: forward            # forward=视频服务器端转发（免下载）；download=下载小视频；skip=跳过
-    max_video_mb: 15               # download 模式只下载 <=15MB 的视频
-    interval_minutes: 30           # 定时采集间隔（0=关闭）
+    include_videos: false
+    video_mode: forward
+    max_video_mb: 15
+    interval_minutes: 30
   publish:
     retry_max: 3
     retry_delay_minutes: 10
     max_per_run: 5
-    max_per_day: 40                # 每日自动发布上限（0=不限）
+    max_per_day: 40
     interval_seconds: 3
-    user_fallback: true            # >45MB 视频用 Telethon 账号上传（Bot API 上限 50MB）
-    auto_approve: true             # 采集入库的待审帖自动排期发布（批量搬运）
-    auto_gap_minutes: 20           # 自动排期每条间隔 20 分钟（全天均匀铺量）
-    window: ["08:10", "23:00"]     # 服务器发布窗口（本地也生效；空=全天）
+    user_fallback: true
+    auto_approve: true
+    auto_gap_minutes: 20
+    window:
+    - 08:10
+    - '23:00'
   track:
     prefix: ch_main
-    api_key: ""                    # 站点回调 /api/tg/track 的 X-TG-Key，留空不校验
+    api_key: ''
   bot:
     poll_timeout: 25
-    welcome_text: "欢迎来到本频道讨论群。点击下方按钮进入网站。"
+    welcome_text: 欢迎来到本频道讨论群。点击下方按钮进入网站。
     admin_ids: []
