@@ -324,6 +324,11 @@ body.page .topbar { position: sticky; top: 0; z-index: 40; }
   font-weight: 500;
 }
 .banner .btn { margin-left: 10px; vertical-align: middle; }
+.banner-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.banner-row > span { flex: 1 1 280px; min-width: 0; }
+.banner-row .btn { margin-left: 0; flex: 0 0 auto; }
+.banner.folded { padding: 5px 24px; font-weight: 400; }
+.banner-mini-text { color: var(--bark-55); font-size: 12.5px; }
 
 /* ============================================================
    6. 发布台骨架：双栏布局 / 侧栏 / 列表 / 详情
@@ -1531,7 +1536,15 @@ select.input { cursor: pointer; }
   border-radius: 16px;
   color: var(--danger-ink);
 }
-.overdue-alert .od-head { font-size: 13.5px; font-weight: 600; margin-bottom: 6px; }
+.overdue-alert .od-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  font-size: 13.5px; font-weight: 600; margin-bottom: 6px;
+}
+.overdue-alert .od-head > span { flex: 1 1 auto; min-width: 0; }
+.overdue-alert .od-fold { flex: 0 0 auto; }
+.overdue-alert.folded { padding: 7px 16px; }
+.overdue-alert.folded .od-head { margin-bottom: 0; }
+.overdue-alert.folded .od-list { display: none; }
 .overdue-alert .od-list { display: flex; flex-direction: column; gap: 5px; }
 .overdue-alert .od-item {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;

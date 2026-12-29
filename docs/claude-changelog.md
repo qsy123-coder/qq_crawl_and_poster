@@ -1141,3 +1141,12 @@
   - `qq_feed/login_session.py`：`_set_qr` 失败日志降为 debug（重试每 2s 一次，不刷屏）。
 - **实测**：337 profile 副本 + 17892 走 `LoginSession(force=True)`：二维码 4.34s 出图（`iframe:#qrlogin_img`，2269 bytes，PNG 123×123 可扫）；发布台已重启。
 - **备份**：`qq_feed/qr.py.bak_qr_wait`、`qq_feed/login_session.py.bak_qr_wait`。
+
+### 11.10.53 发布台顶部警告条支持收起/展开（2026-12-29）
+
+- **需求**：顶部警告（未登录/风控/票据过期）和「到排期时间未正常发布」超时提醒占位很大（超时提醒当前 100 条，展开高约 385px），每次刷新都整块冒出来，需要能隐藏/显示。
+- **实现（`qq_feed/static/app.js`、`style.css`）**：
+  - `#banner` 和 `#overdue-alert` 标题行右侧新增「收起 / 展开」按钮（`#banner-fold` / `#od-fold`）；收起后超时提醒仅剩一行标题（43px），banner 变一行「⚠ 警告已隐藏」。
+  - 折叠状态存 `localStorage['qqfeed.fold']`（`{banner: sig, overdue: sig}`），按签名匹配：同样内容刷新后保持收起；内容变化（如新增超时帖、掉线账号变化）自动重新展开。
+- **验证**：Playwright 实测超时提醒 385px → 收起 43px，刷新后保持收起，点「展开」恢复；无 JS 报错；`grep "<style\|style="` 无输出。
+- **备份**：`qq_feed/static/app.js.bak_fold`、`qq_feed/static/style.css.bak_fold`、`docs/ui-design-system.md.bak_fold`。

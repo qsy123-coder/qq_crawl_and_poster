@@ -100,6 +100,17 @@ function loadUI() {
   catch (e) { return {}; }
 }
 
+/* 顶部警告条折叠状态：{ banner: sig, overdue: sig }；签名变了自动重新展开 */
+function foldState() {
+  try { return JSON.parse(localStorage.getItem('qqfeed.fold') || '{}') || {}; }
+  catch (e) { return {}; }
+}
+function setFold(key, sig) {
+  const st = foldState();
+  if (sig) st[key] = sig; else delete st[key];
+  try { localStorage.setItem('qqfeed.fold', JSON.stringify(st)); } catch (e) { /* 忽略 */ }
+}
+
 /* ---------------- 状态 ---------------- */
 async function loadState() {
   try {
@@ -237,11 +248,12 @@ async function loadState() {
     }
 
     const banner = $('#banner');
-    let text = '', err = false, warn = false, qrAcc = null;
+    let text = '', err = false, warn = false, qrAcc = null, bannerSig = '';
     if (riskPaused) {
       const until = new Date(s.risk_paused_until * 1000).toLocaleString();
       text = `⛔ 风控熔断暂停中：已回退到 ${rp.target || '-'} 条/运营日，恢复时间 ${until}；恢复后需点「继续爬坡」才会继续加量。`;
       err = true;
+      bannerSig = `risk:${rp.target || ''}:${s.risk_paused_until}`;
     } else if (badAccs.length) {
       const names = badAccs.map(a => `${a.name}(${a.uin})`).join('、');
       const capLeft = enabled.filter(a => a.login_ok === true)
@@ -251,23 +263,39 @@ async function loadState() {
         : `⚠ ${badAccs.length} 个账号掉线：${names}。今日可用额度只剩 ${capLeft} 条。`;
       err = true;
       qrAcc = badAccs[0];
+      bannerSig = `bad:${badSig}`;
     } else if (expSoon.length) {
       const names = expSoon.map(a => `${a.name}(${a.uin})`).join('、');
       const h = Math.min(...expSoon.map(a => a.auth_hours_left));
       text = `⏳ ${names} 的登录票据将在 ${h} 小时后过期（pd.qq.com 固定 48 小时），点「去扫码」续期。`;
       warn = true;
       qrAcc = expSoon[0];
+      bannerSig = `exp:${warnSig}`;
     } else if (s.paused) {
       text = '已暂停：到点的帖子不会发出。';
+      bannerSig = 'paused';
     } else if (s.last_error && s.status === 'idle') {
       text = '上次操作失败：' + s.last_error;
+      bannerSig = `err:${s.last_error}`;
     }
     if (text) {
-      banner.innerHTML = `<span>${esc(text)}</span>` + (qrAcc
-        ? ' <button type="button" class="btn small primary" id="banner-qr">去扫码</button>' : '');
-      banner.className = 'banner' + (err ? ' err' : (warn ? ' warn' : ''));
-      const bq = $('#banner-qr');
-      if (bq && qrAcc) bq.onclick = () => { openAccounts(); openQrLogin(qrAcc.uin, qrAcc.name); };
+      const folded = foldState().banner === bannerSig;
+      banner.className = 'banner' + (err ? ' err' : (warn ? ' warn' : '')) + (folded ? ' folded' : '');
+      if (folded) {
+        const label = err ? '⚠ 警告已隐藏' : (warn ? '⏳ 提醒已隐藏' : '提示已隐藏');
+        banner.innerHTML = `<div class="banner-row"><span class="banner-mini-text">${label}</span>` +
+          `<button type="button" class="btn ghost small banner-fold" id="banner-fold" aria-expanded="false">展开</button></div>`;
+        const bf = $('#banner-fold');
+        if (bf) bf.onclick = () => { setFold('banner', ''); loadState(); };
+      } else {
+        banner.innerHTML = `<div class="banner-row"><span>${esc(text)}</span>` + (qrAcc
+          ? '<button type="button" class="btn small primary" id="banner-qr">去扫码</button>' : '') +
+          `<button type="button" class="btn ghost small banner-fold" id="banner-fold" aria-expanded="true">收起</button></div>`;
+        const bq = $('#banner-qr');
+        if (bq && qrAcc) bq.onclick = () => { openAccounts(); openQrLogin(qrAcc.uin, qrAcc.name); };
+        const bf = $('#banner-fold');
+        if (bf) bf.onclick = () => { setFold('banner', bannerSig); loadState(); };
+      }
     } else {
       banner.textContent = '';
       banner.className = 'banner hidden';
@@ -276,11 +304,15 @@ async function loadState() {
     // ---- 到排期时间仍未正常发布的逐条提醒 ----
     const overdue = s.overdue_posts || [];
     const oa = $('#overdue-alert');
+    const odSig = overdue.map(p => p.id).sort((a, b) => a - b).join(',');
     if (oa) {
       if (overdue.length) {
         const shown = overdue.slice(0, 8);
+        const folded = foldState().overdue === odSig;
         oa.classList.remove('hidden');
-        oa.innerHTML = `<div class="od-head">⏰ ${overdue.length} 条帖子已到排期时间但未正常发布（超过 ${s.overdue_grace_seconds || 60} 秒）</div>` +
+        oa.classList.toggle('folded', folded);
+        oa.innerHTML = `<div class="od-head"><span>⏰ ${overdue.length} 条帖子已到排期时间但未正常发布（超过 ${s.overdue_grace_seconds || 60} 秒）</span>` +
+          `<button type="button" class="btn ghost small od-fold" id="od-fold" aria-expanded="${folded ? 'false' : 'true'}">${folded ? '展开' : '收起'}</button></div>` +
           `<div class="od-list">` + shown.map(p => {
             const err = (p.last_error || '').split('\n')[0].slice(0, 100)
               || (p.status === 'failed' ? '发布失败' : '已到排期时间，尚未发布');
@@ -291,14 +323,16 @@ async function loadState() {
           }).join('') +
           (overdue.length > 8 ? `<span class="od-more">还有 ${overdue.length - 8} 条未显示…</span>` : '') +
           `</div>`;
+        const odf = $('#od-fold');
+        if (odf) odf.onclick = () => { setFold('overdue', folded ? '' : odSig); loadState(); };
         oa.querySelectorAll('.od-item').forEach(b => {
           b.onclick = () => jumpToPost(+b.dataset.id);
         });
       } else {
         oa.classList.add('hidden');
+        oa.classList.remove('folded');
         oa.innerHTML = '';
       }
-      const odSig = overdue.map(p => p.id).sort((a, b) => a - b).join(',');
       if (odSig !== S.overdueSig) {
         const prev = new Set((S.overdueSig || '').split(',').filter(Boolean));
         const newly = overdue.filter(p => !prev.has(String(p.id)));
