@@ -16,22 +16,40 @@ def now_str() -> str:
     return datetime.now().strftime(FMT)
 
 
-def main_target(cfg: dict) -> dict:
+MAIN_NAME = "Cosplay美少女鉴赏频道"
+
+
+def main_target(cfg: dict, db=None) -> dict:
     t = dict((cfg or {}).get("target") or {})
+    gn = str(t.get("guild_number") or "").strip()
+    name = MAIN_NAME
+    enabled = True
+    if db is not None and gn:
+        try:
+            r = db.conn.execute(
+                "SELECT name, enabled FROM publish_targets WHERE guild_number=?",
+                (gn,)).fetchone()
+            if r:
+                if r["name"]:
+                    name = str(r["name"])
+                enabled = bool(int(r["enabled"] or 0))
+        except Exception:
+            pass
     return {
-        "guild_number": str(t.get("guild_number") or "").strip(),
+        "guild_number": gn,
         "guild_id": str(t.get("guild_id") or "").strip(),
-        "name": "主频道",
+        "name": name,
         "share_url": str(t.get("share_url") or "").strip(),
         "section": str(t.get("section") or ""),
         "max_images_per_post": int(t.get("max_images_per_post") or 9),
         "attach_video": bool(t.get("attach_video", True)),
         "is_main": True,
-        "enabled": True,
+        "enabled": enabled,
     }
 
 
-def all_extra_targets(db) -> list[dict]:
+def all_extra_targets(db, cfg: dict | None = None) -> list[dict]:
+    main_gn = str(((cfg or {}).get("target") or {}).get("guild_number") or "").strip()
     try:
         rows = db.conn.execute(
             "SELECT * FROM publish_targets ORDER BY id ASC").fetchall()
@@ -40,26 +58,33 @@ def all_extra_targets(db) -> list[dict]:
     out = []
     for r in rows:
         d = dict(r)
+        if main_gn and str(d.get("guild_number") or "") == main_gn:
+            continue
         d["enabled"] = bool(int(d.get("enabled") or 0))
         d["is_main"] = False
         out.append(d)
     return out
 
 
-def extra_targets(db, enabled_only: bool = True) -> list[dict]:
-    rows = all_extra_targets(db)
+def extra_targets(db, enabled_only: bool = True, cfg: dict | None = None) -> list[dict]:
+    rows = all_extra_targets(db, cfg=cfg)
     if enabled_only:
         rows = [r for r in rows if r.get("enabled")]
     return rows
 
 
-def enabled_targets(cfg: dict, db) -> list[dict]:
+def all_targets(cfg: dict, db) -> list[dict]:
+    """全部发布频道（主频道 + 已创建频道），一视同仁、不分主次。"""
     out: list[dict] = []
-    m = main_target(cfg)
+    m = main_target(cfg, db)
     if m["guild_number"]:
         out.append(m)
-    out += extra_targets(db, enabled_only=True)
+    out += all_extra_targets(db, cfg=cfg)
     return out
+
+
+def enabled_targets(cfg: dict, db) -> list[dict]:
+    return [t for t in all_targets(cfg, db) if t.get("enabled", True)]
 
 
 def active_target_count(cfg: dict, db) -> int:
@@ -67,6 +92,19 @@ def active_target_count(cfg: dict, db) -> int:
         return max(1, len(enabled_targets(cfg, db)))
     except Exception:
         return 1
+
+
+def row_target_enabled(db, row: dict) -> bool:
+    """该目标当前是否启用（publish_targets 有记录看记录；没记录时主频道默认启用）。"""
+    gn = str(row.get("guild_number") or "").strip()
+    try:
+        r = db.conn.execute(
+            "SELECT enabled FROM publish_targets WHERE guild_number=?", (gn,)).fetchone()
+        if r is not None:
+            return bool(int(r["enabled"] or 0))
+    except Exception:
+        pass
+    return bool(int(row.get("is_main") or 0))
 
 
 def upsert_created_target(db, guild_number: str, guild_id: str = "", name: str = "",
@@ -103,9 +141,19 @@ def upsert_created_target(db, guild_number: str, guild_id: str = "", name: str =
     return d
 
 
-def set_created_target_enabled(db, guild_number: str, enabled: bool) -> dict | None:
+def set_created_target_enabled(db, guild_number: str, enabled: bool,
+                               cfg: dict | None = None) -> dict | None:
     gn = str(guild_number or "").strip()
     now = now_str()
+    if cfg is not None and gn:
+        m = (cfg or {}).get("target") or {}
+        if gn == str(m.get("guild_number") or "").strip():
+            db.conn.execute(
+                "INSERT OR IGNORE INTO publish_targets(guild_number,guild_id,name,"
+                "share_url,owner_uin,section,enabled,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,1,?,?)",
+                (gn, str(m.get("guild_id") or ""), MAIN_NAME,
+                 str(m.get("share_url") or f"https://pd.qq.com/g/{gn}"), "", "", now, now))
     db.conn.execute(
         "UPDATE publish_targets SET enabled=?, updated_at=? WHERE guild_number=?",
         (1 if enabled else 0, now, gn))
@@ -114,6 +162,18 @@ def set_created_target_enabled(db, guild_number: str, enabled: bool) -> dict | N
         db.conn.execute(
             "UPDATE post_target_results SET status='skipped', updated_at=? "
             "WHERE guild_number=? AND status='pending'", (now, gn))
+        if cfg is not None and not enabled_targets(cfg, db):
+            db.conn.execute(
+                "UPDATE publish_targets SET enabled=1, updated_at=? WHERE guild_number=?",
+                (now, gn))
+            db.conn.commit()
+            raise ValueError("至少保留一个启用中的发布频道")
+    else:
+        # 重新启用后：已排期未发的帖子把之前跳过的该频道恢复为待发
+        db.conn.execute(
+            "UPDATE post_target_results SET status='pending', updated_at=? "
+            "WHERE guild_number=? AND status='skipped' AND post_id IN "
+            "(SELECT id FROM posts WHERE status='scheduled')", (now, gn))
     db.conn.commit()
     r = db.conn.execute(
         "SELECT * FROM publish_targets WHERE guild_number=?", (gn,)).fetchone()
@@ -168,14 +228,32 @@ def clear_post_targets(db, post_id: int) -> None:
 
 
 def ensure_targets_for_publish(cfg: dict, db, post_id: int) -> list[dict]:
-    """发布时取目标列表；历史排期帖没有快照 → 只能发主频道（兼容旧数据）。"""
+    """发布时取目标列表：补齐当前所有启用频道（每个频道都要发，不分主次）。
+
+    历史排期帖没有快照、或排期后才新建/启用频道的，发布时补上缺失的启用频道。
+    """
     rows = get_post_target_rows(db, post_id)
-    if rows:
-        return rows
-    m = main_target(cfg)
-    if not m["guild_number"]:
-        return []
-    return snapshot_post_targets(db, post_id, [m])
+    tgs = enabled_targets(cfg, db)
+    if not rows:
+        if not tgs:
+            return []
+        return snapshot_post_targets(db, post_id, tgs)
+    have = {str(r.get("guild_number") or "") for r in rows}
+    add = [t for t in tgs if str(t.get("guild_number") or "") not in have]
+    if add:
+        now = now_str()
+        for t in add:
+            gn = str(t.get("guild_number") or "").strip()
+            if not gn:
+                continue
+            db.conn.execute(
+                "INSERT OR IGNORE INTO post_target_results(post_id,guild_number,guild_id,"
+                "name,is_main,status,updated_at) VALUES(?,?,?,?,?,'pending',?)",
+                (int(post_id), gn, str(t.get("guild_id") or ""),
+                 str(t.get("name") or gn), 1 if t.get("is_main") else 0, now))
+        db.conn.commit()
+        rows = get_post_target_rows(db, post_id)
+    return rows
 
 
 def resolve_target_cfg(cfg: dict, db, row: dict) -> dict:

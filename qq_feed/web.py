@@ -566,17 +566,10 @@ class App:
             st = str(row.get("status") or "pending")
             if st in ("published", "skipped"):
                 continue
-            if not int(row.get("is_main") or 0):
-                cur = db.conn.execute(
-                    "SELECT enabled FROM publish_targets WHERE guild_number=?", (gn,)).fetchone()
-                if not cur:
-                    tmod.update_post_target(db, pid, gn, status="skipped",
-                                            last_error="目标不存在", updated_at=tmod.now_str())
-                    continue
-                if not int(cur["enabled"] or 0):
-                    tmod.update_post_target(db, pid, gn, status="skipped",
-                                            last_error="目标已停用", updated_at=tmod.now_str())
-                    continue
+            if not tmod.row_target_enabled(db, row):
+                tmod.update_post_target(db, pid, gn, status="skipped",
+                                        last_error="目标已停用", updated_at=tmod.now_str())
+                continue
             tcfg = tmod.resolve_target_cfg(self.cfg, db, row)
             tname = str(row.get("name") or gn)
             if not tcfg.get("guild_number") or not tcfg.get("share_url"):
@@ -670,8 +663,8 @@ class App:
             post = db.get(pid)
             if not post:
                 return
-            # 有目标快照的帖子走多目标发布；历史排期帖没有快照仍按原逻辑只发主频道
-            use_fanout = (not dry) and bool(tmod.get_post_target_rows(db, int(pid)))
+            # 所有排期帖都走多目标发布：每个启用频道都要发（历史无快照帖发布时补齐）
+            use_fanout = not dry
             cands = self._ordered_cands(db, post.get("account_uin") or "")
             if cands and post.get("account_uin") \
                     and cands[0]["uin"] != post.get("account_uin") \
@@ -1630,31 +1623,35 @@ class App:
                 log.exception("读取逾期未发布帖子失败")
                 od_list = []
             try:
-                tg_main = tmod.main_target(self.cfg)
-                tg_extra = tmod.all_extra_targets(db)
+                tg_all = tmod.all_targets(self.cfg, db)
                 try:
                     src_ids = {str(x.get("id") or "") for x in srcmod.list_all(self.cfg)}
                 except Exception:
                     src_ids = set()
-                for t in tg_extra:
-                    t["in_sources"] = f"qq_{t.get('guild_number')}" in src_ids
-                tg_info = {
-                    "main": tg_main,
-                    "extra": [{
-                        "guild_number": t.get("guild_number"),
+                tg_list = []
+                for t in tg_all:
+                    gn = str(t.get("guild_number") or "")
+                    tg_list.append({
+                        "guild_number": gn,
                         "guild_id": t.get("guild_id") or "",
-                        "name": t.get("name") or t.get("guild_number"),
-                        "share_url": t.get("share_url") or "",
+                        "name": t.get("name") or gn,
+                        "share_url": t.get("share_url") or (f"https://pd.qq.com/g/{gn}" if gn else ""),
                         "owner_uin": t.get("owner_uin") or "",
-                        "enabled": bool(t.get("enabled")),
-                        "in_sources": bool(t.get("in_sources")),
+                        "is_main": bool(t.get("is_main")),
+                        "enabled": bool(t.get("enabled", True)),
+                        "in_sources": f"qq_{gn}" in src_ids,
                         "created_at": t.get("created_at") or "",
-                    } for t in tg_extra],
+                    })
+                tg_info = {
+                    "targets": tg_list,
+                    "main": tmod.main_target(self.cfg, db),
+                    "extra": [t for t in tg_list if not t.get("is_main")],
                     "target_count": tmod.active_target_count(self.cfg, db),
                 }
             except Exception:
                 log.exception("读取发布目标概况失败")
-                tg_info = {"main": tmod.main_target(self.cfg), "extra": [], "target_count": 1}
+                tg_info = {"targets": [], "main": tmod.main_target(self.cfg),
+                           "extra": [], "target_count": 1}
             return {
                 "ok": True,
                 "paused": self.paused,
@@ -1822,22 +1819,23 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/guild/targets":
             db = self.app.db()
             try:
-                rows = tmod.all_extra_targets(db)
+                rows = tmod.all_targets(self.app.cfg, db)
                 out = [{
                     "guild_number": r.get("guild_number"),
                     "guild_id": r.get("guild_id") or "",
                     "name": r.get("name") or r.get("guild_number"),
                     "share_url": r.get("share_url") or "",
                     "owner_uin": r.get("owner_uin") or "",
-                    "enabled": bool(r.get("enabled")),
+                    "is_main": bool(r.get("is_main")),
+                    "enabled": bool(r.get("enabled", True)),
                     "created_at": r.get("created_at") or "",
                 } for r in rows]
-                main = tmod.main_target(self.app.cfg)
+                main = tmod.main_target(self.app.cfg, db)
                 cnt = tmod.active_target_count(self.app.cfg, db)
             finally:
                 db.close()
             return self._send(200, {"ok": True, "main": main, "targets": out,
-                                    "target_count": cnt})
+                                    "target_count": cnt, "total": len(out)})
         return self._err(404, "not found")
 
     def _route_post(self):
@@ -1955,7 +1953,11 @@ class Handler(BaseHTTPRequestHandler):
             enabled = bool(body.get("enabled", True))
             db = self.app.db()
             try:
-                row = tmod.set_created_target_enabled(db, gn, enabled)
+                try:
+                    row = tmod.set_created_target_enabled(db, gn, enabled,
+                                                          cfg=self.app.cfg)
+                except ValueError as e:
+                    return self._err(400, str(e))
                 cnt = tmod.active_target_count(self.app.cfg, db)
             finally:
                 db.close()

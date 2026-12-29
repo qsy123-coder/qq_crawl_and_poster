@@ -1210,3 +1210,14 @@
   - 面板随 `/api/state` 每 5 秒轮询刷新；停用/启用直接调 `POST /api/guild/targets/<gn>/enabled` 后刷新状态（弹窗打开时同步刷新弹窗列表）；样式新增 `.targets-panel` 等类并登记 UI 规范。
 - **验证**：临时插入测试目标 `pdUITEST1` 后 Playwright 打开首页：面板显示 2 行（主频道 + 测试频道），摘要正确显示「每帖同时发 2 个频道」，点停用/启用后摘要变 1/2 且按钮文字切换，无 JS 报错；测试行已删除。发布台已重启。
 - **备份**：`qq_feed/{web.py,static/index.html,static/app.js,static/style.css}.bak_targetpanel`。
+
+### 11.10.60 发布频道取消主/次区分，所有频道平等同时发（2026-12-29）
+
+- **用户反馈**：实际有两个频道，不应该分「主频道 / 附加（新）频道」，每个频道都要发。
+- **数据迁移**：把当前 config 主频道 `pd78757535`（Cosplay美少女鉴赏频道）和用户 17:35 创建的真实频道 `pd47398793`（爱看cos的加菲猫，创建时旧版代码尚未接入）都登记进 `publish_targets(enabled=1)`；给 `pd47398793` 补采集来源 `qq_pd47398793`；给全部 84 条现有 scheduled 帖补齐两个频道的 pending 目标行（每频道各 84 条 pending）。
+- **行为/结构**：
+  - `targets.py`：`main_target(cfg, db)` 支持读取主频道在 `publish_targets` 的开关/名称；`all_targets / enabled_targets` 返回所有频道平等列表；`extra_targets` 自动排除主频道避免重复；新增 `row_target_enabled`；`set_created_target_enabled` 支持任意频道（含主频道）启停、禁止停用最后一个启用频道、重新启用时把已排期帖的 skipped 行恢复 pending；`ensure_targets_for_publish` 在发布时为历史/旧快照帖补齐当前全部启用频道。
+  - `web.py`：`_do_publish` 所有非演练发布统一走 `_publish_targets`（不再有 legacy 只发主频道特例）；`_publish_targets` 统一按 `row_target_enabled` 判断跳过；`/api/state.publish_targets`、`GET /api/guild/targets` 返回统一 `targets` 列表（含主频道，标 is_main 仅内部用）；启停接口传 cfg 并处理「至少保留一个频道」。
+  - 前端：侧栏面板改名为「发布频道」，摘要「共 N 个频道 · 每条排期同时发到 X 个启用频道（额度按频道次数折算）」，每行完全平等（名称/频道号/来源标记/停用启用/打开），不再显示「（主）/主频道/新频道/附加」；创建频道弹窗列表也显示全部频道；帖子详情去掉「（主频道）」标注；成功提示改「已加入发布频道（后续每条排期同时发到所有频道）」。
+- **验证**：全量单测 162 项通过（新增 `test_ensure_adds_all_enabled_channels`）；Playwright 实测主面板/弹窗均显示两个频道且摘要「共 2 个频道 · 每条排期同时发到 2 个启用频道」，停用一个后临时把 84 条该频道待发行标 skipped、重新启用恢复 84 条 pending，无 JS 报错。
+- **备份**：`qq_feed/{targets.py,web.py,static/app.js,static/index.html}.bak_equalchannels`、`data/{qq_feed.db,sources.json}.bak_equaltargets`。

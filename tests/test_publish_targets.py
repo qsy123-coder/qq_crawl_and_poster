@@ -76,6 +76,23 @@ class PublishTargetsTest(unittest.TestCase):
                          {tmod.main_target(self.cfg)["guild_number"], "pdTEST3"})
         self.assertEqual(tmod.get_post_target_rows(self.db, lid), [])
 
+    def test_ensure_adds_all_enabled_channels(self):
+        # 新频道在帖子排期后创建：发布前 ensure 会自动补齐到所有启用频道
+        tmod.upsert_created_target(self.db, "pdTEST5", "gid5", "测试频道5",
+                                   "https://pd.qq.com/g/pdTEST5", "2175075194", True)
+        tgs = tmod.enabled_targets(self.cfg, self.db)
+        tmod.snapshot_post_targets(self.db, 1, tgs[:1])  # 只有主频道快照
+        rows = tmod.ensure_targets_for_publish(self.cfg, self.db, 1)
+        self.assertEqual({r["guild_number"] for r in rows},
+                         {tmod.main_target(self.cfg)["guild_number"], "pdTEST5"})
+        # 历史无快照排期帖发布时也补齐所有启用频道
+        self.db.upsert_post({"source_key": "legacy2", "text": "legacy2", "content_hash": "hl2"})
+        lid = self.db.conn.execute(
+            "SELECT id FROM posts WHERE source_key='legacy2'").fetchone()[0]
+        self.db.set_scheduled(lid, "2026-12-30 21:00:00", "2175075194")
+        rows2 = tmod.ensure_targets_for_publish(self.cfg, self.db, lid)
+        self.assertEqual(len(rows2), 2)
+
     def test_partial_failure_retry_only_failed_target(self):
         tmod.upsert_created_target(self.db, "pdTEST4", "gid4", "测试频道4",
                                    "https://pd.qq.com/g/pdTEST4", "2175075194", True)

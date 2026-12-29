@@ -1265,13 +1265,13 @@ function renderDetail() {
         </section>` : ''}
         ${(S.targets || []).length ? `<section class="card-block">
           <div class="card-head">
-            <h3>发布目标</h3>
+            <h3>发布频道</h3>
             <span class="card-hint">${S.targets.filter(t => t.status === 'published').length}/${S.targets.filter(t => t.status !== 'skipped').length} 已发布</span>
           </div>
           <div class="target-list">${S.targets.map(t => {
             const stLabel = { pending: '待发', publishing: '发布中', published: '已发布', failed: '失败', skipped: '已跳过' }[t.status] || t.status;
             return `<div class="target-row">
-              <span class="tr-name">${esc(t.name || t.guild_number)}${t.is_main ? '（主频道）' : ''}</span>
+              <span class="tr-name">${esc(t.name || t.guild_number)}</span>
               <span class="tr-gn">${esc(t.guild_number || '')}</span>
               <span class="tr-status ${esc(t.status || '')}">${esc(stLabel)}</span>
               ${t.published_at ? `<span class="gtr-gn">${esc(t.published_at)}</span>` : ''}
@@ -1740,24 +1740,19 @@ function renderTargetsPanel(info) {
   const box = $('#targets-list');
   const sum = $('#targets-summary');
   if (!box) return;
-  const main = info.main || {};
-  const extra = info.extra || [];
-  const total = info.target_count || 1;
-  const on = extra.filter(x => x.enabled).length;
-  if (sum) {
-    sum.textContent = `主频道 + ${on} 个新频道 · 每帖同时发 ${total} 个频道（额度按频道次数折算）`;
-  }
-  const rowHTML = (t, isMain) => `<div class="target-row ${t.enabled ? '' : 'off'}">
-    <span class="tr-name">${esc(t.name || t.guild_number || '')}${isMain ? '（主）' : ''}</span>
+  const list = info.targets || [];
+  const total = info.target_count || list.filter(t => t.enabled).length || 1;
+  if (sum) sum.textContent = `共 ${list.length} 个频道 · 每条排期同时发到 ${total} 个启用频道（额度按频道次数折算）`;
+  const rowHTML = (t) => `<div class="target-row ${t.enabled ? '' : 'off'}">
+    <span class="tr-name">${esc(t.name || t.guild_number || '')}</span>
     <span class="tr-gn">${esc(t.guild_number || '')}</span>
-    ${isMain ? '<span class="tp-tag ok">主频道</span>'
-      : `<span class="tp-tag ${t.in_sources ? 'ok' : 'warn'}">${t.in_sources ? '来源✓' : '来源未接入'}</span>`}
+    <span class="tp-tag ${t.in_sources ? 'ok' : 'warn'}">${t.in_sources ? '来源✓' : '来源未接入'}</span>
     <span class="sp"></span>
-    ${isMain ? '' : `<button type="button" class="btn ${t.enabled ? 'ghost' : 'primary'} small tp-toggle" data-gn="${esc(t.guild_number)}" data-enabled="${t.enabled ? '1' : '0'}">${t.enabled ? '停用' : '启用'}</button>`}
+    <button type="button" class="btn ${t.enabled ? 'ghost' : 'primary'} small tp-toggle" data-gn="${esc(t.guild_number)}" data-enabled="${t.enabled ? '1' : '0'}">${t.enabled ? '停用' : '启用'}</button>
     <a href="${esc(t.share_url || ('https://pd.qq.com/g/' + (t.guild_number || '')))}" target="_blank" rel="noreferrer">打开</a>
   </div>`;
-  box.innerHTML = rowHTML(main, true) + extra.map(t => rowHTML(t, false)).join('') +
-    (extra.length ? '' : '<div class="target-empty">还没有新建频道；「创建频道」成功后会显示在这里并加入同时发布</div>');
+  box.innerHTML = list.map(rowHTML).join('') +
+    (list.length ? '' : '<div class="target-empty">还没有发布频道</div>');
   box.querySelectorAll('.tp-toggle').forEach(b => {
     b.onclick = async () => {
       const gn = b.dataset.gn;
@@ -1767,7 +1762,7 @@ function renderTargetsPanel(info) {
         await api(`/api/guild/targets/${encodeURIComponent(gn)}/enabled`, {
           method: 'POST', body: JSON.stringify({ enabled: next }),
         });
-        toast(next ? `已启用附加目标 ${gn}` : `已停用附加目标 ${gn}`);
+        toast(next ? `已启用频道 ${gn}` : `已停用频道 ${gn}`);
         await loadState();
         if (!$('#guild-modal').classList.contains('hidden')) loadGuildTargets();
       } catch (e) {
@@ -1836,16 +1831,16 @@ async function loadGuildTargets() {
     const list = r.targets || [];
     if (cnt) {
       const on = list.filter(x => x.enabled).length;
-      cnt.textContent = `当前每条排期同时发到 ${r.target_count || 1} 个频道（主频道 + ${on} 个已启用）`;
+      cnt.textContent = `共 ${list.length} 个频道，当前每条排期同时发到 ${on} 个启用频道`;
     }
     if (!list.length) {
-      box.innerHTML = '<div class="guild-target-empty">还没有创建频道；创建成功后会自动加入采集来源和发布目标</div>';
+      box.innerHTML = '<div class="guild-target-empty">还没有发布频道</div>';
       return;
     }
     box.innerHTML = list.map(t => `<div class="guild-target-row ${t.enabled ? '' : 'off'}" data-gn="${esc(t.guild_number)}">
       <span class="gtr-name">${esc(t.name || t.guild_number)}</span>
       <span class="gtr-gn">${esc(t.guild_number)}</span>
-      <span class="gtr-owner">创建号 ${esc(t.owner_uin || '-')}</span>
+      ${t.owner_uin ? `<span class="gtr-owner">创建号 ${esc(t.owner_uin)}</span>` : ''}
       <span class="sp"></span>
       <a href="${esc(t.share_url || ('https://pd.qq.com/g/' + t.guild_number))}" target="_blank" rel="noreferrer">打开</a>
       <button type="button" class="btn ${t.enabled ? 'ghost' : 'primary'} small gtr-toggle" data-gn="${esc(t.guild_number)}" data-enabled="${t.enabled ? '1' : '0'}">${t.enabled ? '停用' : '启用'}</button>
@@ -1859,8 +1854,9 @@ async function loadGuildTargets() {
           await api(`/api/guild/targets/${encodeURIComponent(gn)}/enabled`, {
             method: 'POST', body: JSON.stringify({ enabled: next }),
           });
-          toast(next ? `已启用附加目标 ${gn}` : `已停用附加目标 ${gn}`);
+          toast(next ? `已启用频道 ${gn}` : `已停用频道 ${gn}`);
           await loadGuildTargets();
+          loadState();
         } catch (e) {
           toast('切换失败：' + e.message, true);
           b.disabled = false;
@@ -1904,7 +1900,7 @@ async function submitGuildCreate() {
     const msg = $('#guild-msg');
     msg.className = 'guild-msg ok';
     const bits = [];
-    if (r.target) bits.push('已加入发布目标（后续一键排期同时发）');
+    if (r.target) bits.push('已加入发布频道（后续每条排期同时发到所有频道）');
     if (r.source) bits.push('已加入采集来源');
     if ((r.warnings || []).length) bits.push('注意：' + r.warnings.join('；'));
     msg.innerHTML = `创建成功：<b>${esc(r.name || name)}</b>（频道号 ${esc(r.guild_number || '-')}）` +
