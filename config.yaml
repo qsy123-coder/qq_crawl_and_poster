@@ -175,7 +175,7 @@ tg:
   api:
     api_id: 2040                   # 先用 Telegram Desktop 公开 API 凭证；my.telegram.org 冷却后换自己的
     api_hash: "b18441a1ff607e10a989891a5462e627"
-    session: data/tg/main          # Telethon session 文件（相对项目根）
+    session: data/tg/alt           # 备用号 session（main=被封主号，保留申诉）
     proxy: "http://127.0.0.1:7897"
   sources:
     - channel: "@R18_3D2DMMD"
