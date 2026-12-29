@@ -199,6 +199,43 @@ def overdue_posts(db: Store, now_local: datetime | None = None,
     return out
 
 
+def requeue_overdue_posts(db: Store, now_local: datetime | None = None,
+                          grace: int = OVERDUE_GRACE_SECONDS) -> dict:
+    """把「超时未发」的帖子全部放回共享「已通过」池（status=approved），供重新排期。
+
+    范围与 overdue_posts / _row_overdue 一致：到点未发的 scheduled、等待重试的
+    scheduled、以及 failed 帖；正在 publishing 的不动。
+    """
+    now = now_local or datetime.now()
+    now_s = now.strftime("%Y-%m-%d %H:%M:%S")
+    cutoff = (now - timedelta(seconds=grace)).strftime("%Y-%m-%d %H:%M:%S")
+    rows = db.conn.execute(
+        "SELECT id, COALESCE(violation,0) v FROM posts "
+        "WHERE status IN ('scheduled','failed') AND ("
+        "  (status='scheduled' AND ("
+        "     (scheduled_at IS NOT NULL AND scheduled_at<>'' AND scheduled_at<=?) "
+        "     OR (attempts>0 AND last_error IS NOT NULL AND last_error<>''))) "
+        "  OR (status='failed' AND (scheduled_at IS NULL OR scheduled_at='' "
+        "      OR scheduled_at<=?))"
+        ")", (cutoff, cutoff)).fetchall()
+    ids = [int(r["id"]) for r in rows]
+    if ids:
+        q = ",".join("?" * len(ids))
+        db.conn.execute(
+            f"UPDATE posts SET status='approved', scheduled_at=NULL, account_uin=NULL, "
+            f"pinned=0, last_error=NULL, attempts=0, "
+            f"violation=0, violation_reason=NULL, violation_at=NULL, "
+            f"violation_source=NULL, violation_checked_at=NULL, "
+            f"reviewed_at=COALESCE(reviewed_at, ?) WHERE id IN ({q})",
+            [now_s, *ids])
+        db.conn.executemany(
+            "INSERT OR IGNORE INTO post_pool(post_id, added_at, added_by) VALUES(?,?,?)",
+            [(i, now_s, "requeue_overdue") for i in ids])
+        db.conn.commit()
+    return {"requeued": len(ids),
+            "cleared_violation": sum(1 for r in rows if int(r["v"] or 0))}
+
+
 def post_json(cfg: dict, row: dict, *, full: bool = True) -> dict:
     d = dict(row)
     d["overdue"] = _row_overdue(d)
@@ -1664,6 +1701,13 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 db.close()
             return self._send(200, {"ok": True, **res, "inventory": inv})
+        if path == "/api/posts/requeue_overdue":
+            db = self.app.db()
+            try:
+                r = requeue_overdue_posts(db)
+            finally:
+                db.close()
+            return self._send(200, {"ok": True, **r})
         if path == "/api/publish/inventory":
             db = self.app.db()
             try:

@@ -1169,3 +1169,12 @@
 - **修复（`qq_feed/merged_web.py`）**：新增 `_merged_account_rows(app)`：发布台账号与「merged 排期账号（`sched.sched_uins`）+ 署名号（`merged.attribution_uin`，昵称取 `attribution_nick`）」取并集；`_accounts_overview` 与 `_uin_nick` 改用该并集。投递/排期本身原本走 `merged_sched.sched_uins`，不受影响。
 - **验证**：重启后 `GET /api/accounts/overview` 返回 217/337/142/309（309 昵称 Fiona、attribution=true）；Playwright 打开 `/merged` 显示 4 张账号卡，309 标「署名专用」，无 JS 报错。仅暂存了本次改动，用户此前未提交的“允许投递账号/群校验”改动仍留在工作区。
 - **备份**：`qq_feed/merged_web.py.bak_mergedacct`。
+
+### 11.10.56 发布台「一键放回已通过」（2026-12-29）
+
+- **需求**：已通过池里的「超时未发」帖（121 条 failed，均为 12-24 账号封禁期间发布失败并被打上 `violation=1`）既不在 `approved` 状态、又带违规标记，一键排期不会选它们，等于用不了；需要一键放回已通过。
+- **实现**：
+  - `qq_feed/web.py` 新增 `requeue_overdue_posts(db)` 与 `POST /api/posts/requeue_overdue`：把与超时提醒同范围的 `scheduled`（到点未发/等待重试）和 `failed` 帖批量改回 `status='approved'`、清空 `scheduled_at/account_uin/pinned/last_error/attempts`，并清除发布失败留下的 `violation*` 标记，补写 `post_pool`；`publishing` 中的帖子不动。
+  - `qq_feed/static/index.html` 侧栏「一键排期」旁新增「一键放回已通过」按钮 `#btn-requeue`；`app.js` 新增 `requeueOverdue()`（确认弹窗、toast 回报放回条数/清除违规条数、刷新状态和列表）。
+- **验证**：临时库副本执行 `requeue_overdue_posts`：`requeued=121, cleared_violation=121`，状态变为 approved=178，`Planner._main_pool_candidates()` 可选候选从 0 恢复到 120 条；重启发布台后 Playwright 确认按钮可见、切到「已通过」仍可见、无 JS 报错。
+- **备份**：`qq_feed/web.py.bak_requeue`、`qq_feed/static/app.js.bak_requeue`、`qq_feed/static/index.html.bak_requeue`。

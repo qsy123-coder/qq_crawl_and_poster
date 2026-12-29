@@ -1684,6 +1684,24 @@ async function planAll() {
   finally { b.disabled = false; b.textContent = oldText; }
 }
 
+async function requeueOverdue() {
+  const b = $('#btn-requeue');
+  if (!b || b.disabled) return;
+  if (!confirm('把「超时未发」的帖子全部放回已通过池？')) return;
+  b.disabled = true;
+  const oldText = b.textContent;
+  b.textContent = '放回中…';
+  try {
+    const r = await api('/api/posts/requeue_overdue', { method: 'POST', body: JSON.stringify({}) });
+    const extra = r.cleared_violation ? `，已清除违规标记 ${r.cleared_violation} 条` : '';
+    toast(`已放回已通过：${r.requeued || 0} 条${extra}`);
+    S.selected.clear();
+    await loadState();
+    await loadList(true);
+  } catch (e) { toast('放回失败：' + e.message, true); }
+  finally { b.disabled = false; b.textContent = oldText; }
+}
+
 async function syncRemote() {
   toast('正在同步目标频道…');
   try {
@@ -2315,6 +2333,7 @@ function bindTop() {
   $('#ramp-resume').onclick = () => rampAction('resume');
   $('#btn-sources').onclick = openSources;
   $('#btn-plan-all').onclick = planAll;
+  $('#btn-requeue').onclick = requeueOverdue;
   $('#inv-save').onclick = saveInventory;
   $('#sources-close').onclick = closeSources;
   $('#sources-modal').onclick = (e) => { if (e.target.id === 'sources-modal') closeSources(); };
