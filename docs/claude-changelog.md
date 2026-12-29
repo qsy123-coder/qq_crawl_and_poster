@@ -1221,3 +1221,15 @@
   - 前端：侧栏面板改名为「发布频道」，摘要「共 N 个频道 · 每条排期同时发到 X 个启用频道（额度按频道次数折算）」，每行完全平等（名称/频道号/来源标记/停用启用/打开），不再显示「（主）/主频道/新频道/附加」；创建频道弹窗列表也显示全部频道；帖子详情去掉「（主频道）」标注；成功提示改「已加入发布频道（后续每条排期同时发到所有频道）」。
 - **验证**：全量单测 162 项通过（新增 `test_ensure_adds_all_enabled_channels`）；Playwright 实测主面板/弹窗均显示两个频道且摘要「共 2 个频道 · 每条排期同时发到 2 个启用频道」，停用一个后临时把 84 条该频道待发行标 skipped、重新启用恢复 84 条 pending，无 JS 报错。
 - **备份**：`qq_feed/{targets.py,web.py,static/app.js,static/index.html}.bak_equalchannels`、`data/{qq_feed.db,sources.json}.bak_equaltargets`。
+
+### 11.10.61 双频道真实排期发布验收（2026-12-29）
+
+- **测试方式**：临时把 config.yaml 217 账号 `max_per_day` 4→8（因 2 个频道折算后各号今日额度 2/2 已满、今日已发 6/6 达 target），重启发布台；调用 `POST /api/posts/541/schedule_at {"at":"2026-12-29 18:45:29"}` 把已通过池里帖子 #541（标题/正文「ootd」，1 图）真实排期；由调度线程自动到点发布。
+- **结果（真实外发，两个频道均成功）**：
+  - 帖子 #541 状态 `published`，`published_at=2026-12-29 18:46:18`，`account_uin=2175075194`，`target_feed_id=B_628f336b145e08001441152190095466160X60`（主目标兼容字段）。
+  - `post_target_results` 两行均 `published`：
+    - `pd78757535` Cosplay美少女鉴赏频道：`target_feed_id=B_628f336b145e08001441152190095466160X60`，`feed_guild_id=655241334099809978`，`feed_channel_id=746537658`，`published_at=18:45:54`；`logs/publish_api_1798541154.json` PublishFeed `retcode=0`。
+    - `pd47398793` 爱看cos的加菲猫：`target_feed_id=B_7a8f336b36cd09001441152190095466160X60`，`feed_guild_id=671970004101960395`，`feed_channel_id=747512368`，`published_at=18:46:18`；`logs/publish_api_1798541178.json` PublishFeed `retcode=0`。
+  - 两目标间隔 11 秒（18:45:54 → 18:46:05 开始第二个），未重复发主频道；日志见 18:45:33–18:46:18 `qq_feed.publisher` 两轮编辑器/上传/发表记录。
+  - 外部核验：浏览器上下文 FeedClient 抓 `pd47398793` 帖子广场返回 `B_7a8f336b36cd09001441152190095466160X60｜ootd｜2026-12-29 18:46:18`；主频道 feed 列表因广场排序未在首页列出，但 PublishFeed 接口回执与 feed id/频道 id 已确认。
+- **收尾**：已恢复 config.yaml `max_per_day: 4` 并重启；217 今日已发 3（额度 2，今日不再排发），目标面板仍为两个启用频道。
