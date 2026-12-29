@@ -459,6 +459,10 @@ def _tick_one(app, uin: str, force: bool = False) -> dict:
         if not enabled and not force:
             return {"ok": False, "uin": uin, "skipped": "disabled"}
         now = time.time()
+        if napcat.op_busy():
+            # MOD 群发正在占用便携 QQ（217 → 337），本轮让路，30 秒后再试
+            _write(db, "merged_sched_next", uin, int(now + 30))
+            return {"ok": False, "uin": uin, "skipped": "onebot_busy"}
         win_s, win_e = _window_bounds(cfg)
         if not force:
             next_at = float(_acc_get(db, "merged_sched_next", app, uin, "0") or 0)
@@ -524,9 +528,19 @@ def _tick_one(app, uin: str, force: bool = False) -> dict:
             return {"ok": True, "dry": True, "uin": uin, "rid": rid, "group": gid,
                     "group_name": g.get("name") or ""}
 
+        if not napcat.begin_op(f"merged_{uin}", wait=0, ttl=300):
+            db = app.db()
+            try:
+                _write(db, "merged_sched_next", uin, int(time.time() + 30))
+            finally:
+                db.close()
+            return {"ok": False, "uin": uin, "skipped": "onebot_busy", "rid": rid}
         log.info("%s 排期投递 record=%s -> %s(%s)", uin, rid, g.get("name"), gid)
-        res = merged_web._send_one(app, rid, {"send_uin": uin, "target_type": ttype,
-                                              "target_id": gid, "_from_sched": True})
+        try:
+            res = merged_web._send_one(app, rid, {"send_uin": uin, "target_type": ttype,
+                                                  "target_id": gid, "_from_sched": True})
+        finally:
+            napcat.end_op(f"merged_{uin}")
         err = str(res.get("error") or "")
         # 纯视频/无有效图片记录永远发不出去：自动标 rejected 并继续尝试下一条，
         # 否则队首一条坏记录会把整个合并排期卡死（每 10 分钟重试同一条）。

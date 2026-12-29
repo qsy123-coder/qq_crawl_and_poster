@@ -254,6 +254,24 @@ def image_abs(cfg: dict, rel_path: str) -> str:
 
 # ---------------- 群列表 ----------------
 
+def _switch_account(cfg, uin: str, switch_fn=None) -> dict:
+    """切换便携 QQ；若别的账号正停在扫码页，先停掉再切。"""
+    fn = switch_fn or napcat.switch
+    sw = fn(cfg, str(uin))
+    if sw.get("ok"):
+        return sw
+    err = str(sw.get("error") or "")
+    if "扫码" in err or "等待" in err:
+        log.info("切换 %s 时便携 QQ 停在别的账号扫码页，先停止再重试：%s", uin, err)
+        try:
+            napcat.stop(cfg)
+        except Exception:
+            pass
+        time.sleep(2)
+        sw = fn(cfg, str(uin))
+    return sw
+
+
 def _call_group_list(ob) -> list[dict]:
     arr = ob.call("get_group_list", no_cache=True) or []
     return [g for g in arr if isinstance(g, dict)]
@@ -266,7 +284,16 @@ def refresh_groups(app, switch_fn=None, client_fn=None) -> dict:
     cfg = app.cfg
     m = mcfg(cfg)
     owner, sender = str(m["owner_uin"]), str(m["sender_uin"])
-    sw = switch_fn(cfg, owner)
+    if not napcat.begin_op("modupdate", wait=90, ttl=300):
+        return {"ok": False, "error": "便携 QQ 正被其它任务占用，请稍后重试"}
+    try:
+        return _refresh_groups_locked(app, cfg, m, owner, sender, switch_fn, client_fn)
+    finally:
+        napcat.end_op("modupdate")
+
+
+def _refresh_groups_locked(app, cfg, m, owner, sender, switch_fn, client_fn) -> dict:
+    sw = _switch_account(cfg, owner, switch_fn)
     if not sw.get("ok"):
         return {"ok": False, "error": f"切换到群主 {owner} 失败：{sw.get('error') or '超时'}"}
     time.sleep(3)  # 刚登录完 AIO 群列表可能还是旧缓存，等同步
@@ -274,7 +301,7 @@ def refresh_groups(app, switch_fn=None, client_fn=None) -> dict:
         gl_owner = _call_group_list(client_fn(cfg, timeout=30))
     except Exception as e:
         return {"ok": False, "error": f"拉取 {owner} 群列表失败：{e}"}
-    sw2 = switch_fn(cfg, sender)
+    sw2 = _switch_account(cfg, sender, switch_fn)
     if not sw2.get("ok"):
         return {"ok": False, "error": f"切换到管理员 {sender} 失败：{sw2.get('error') or '超时'}"}
     time.sleep(3)
@@ -495,6 +522,10 @@ def _worker(app, date_key: str, gids: list[str], force: bool, retry_at: bool,
     interval = max(0.0, float(m.get("interval_seconds") or 0))
     at_text = str(m.get("at_all_text") or AT_TEXT_DEFAULT)
     conn = None
+    if not napcat.begin_op("modupdate", wait=120, ttl=300):
+        _set_run(running=False, finished_at=int(time.time()), phase="done",
+                 error="便携 QQ 正被其它任务占用，等待超时")
+        return
     try:
         conn = store.connect(cfg=cfg)
         batch = store.get_batch(conn, date_key)
@@ -514,7 +545,8 @@ def _worker(app, date_key: str, gids: list[str], force: bool, retry_at: bool,
         at_list: list[tuple[str, str]] = []
         if full:
             _set_run(phase="switch_sender", current=sender)
-            sw = switch_fn(cfg, sender)
+            napcat.set_exclusive("modupdate", ttl=240)
+            sw = _switch_account(cfg, sender, switch_fn)
             if not sw.get("ok"):
                 err = f"切换到管理员 {sender} 失败：{sw.get('error') or '超时'}"
                 for gid, gname in full:
@@ -539,6 +571,7 @@ def _worker(app, date_key: str, gids: list[str], force: bool, retry_at: bool,
             nodes = build_nodes(cfg, images, sender, nick or sender)
             _set_run(phase="send_cards")
             for gid, gname in full:
+                napcat.set_exclusive("modupdate", ttl=240)
                 _set_run(current=gid)
                 started = time.time()
                 _mark(conn, date_key, gid, gname, status="sending", error=None,
@@ -579,7 +612,8 @@ def _worker(app, date_key: str, gids: list[str], force: bool, retry_at: bool,
         # ---------- Phase B：337 群主 @全体成员 ----------
         if at_list:
             _set_run(phase="switch_owner", current=owner)
-            sw2 = switch_fn(cfg, owner)
+            napcat.set_exclusive("modupdate", ttl=240)
+            sw2 = _switch_account(cfg, owner, switch_fn)
             if not sw2.get("ok"):
                 err = f"切换到群主 {owner} 失败：{sw2.get('error') or '超时'}"
                 for gid, gname in at_list:
@@ -593,6 +627,7 @@ def _worker(app, date_key: str, gids: list[str], force: bool, retry_at: bool,
             time.sleep(2)  # 切号后等 AIO 群资料同步
             _set_run(phase="send_at")
             for gid, gname in at_list:
+                napcat.set_exclusive("modupdate", ttl=240)
                 _set_run(current=gid)
                 if not _member_ok(ob2, gid, owner):
                     err = f"群主 {owner} 不在群 {gid}"
@@ -630,6 +665,7 @@ def _worker(app, date_key: str, gids: list[str], force: bool, retry_at: bool,
         log.exception("MOD 群发任务异常")
         _set_run(error=f"任务异常：{e}")
     finally:
+        napcat.end_op("modupdate")
         if conn is not None:
             try:
                 conn.close()

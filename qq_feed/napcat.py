@@ -18,6 +18,49 @@ ROOT = Path(__file__).resolve().parent.parent
 _LOCK = threading.Lock()
 _DEFAULT_DIR = ROOT / "vendor" / "snowcat" / "qqportable"
 
+# 同一时刻便携 QQ 只能在线一个账号：MOD 群发等批量任务执行期间持有独占租约，
+# 合并记录排期/投递看到租约就让路，避免中途被切号打断。
+_EXCLUSIVE = {"owner": "", "until": 0.0}
+_OP_LOCK = threading.Lock()
+
+
+def set_exclusive(owner: str, ttl: float = 180.0) -> None:
+    _EXCLUSIVE["owner"] = str(owner or "")
+    _EXCLUSIVE["until"] = time.time() + max(1.0, float(ttl))
+
+
+def clear_exclusive(owner: str | None = None) -> None:
+    if owner is None or _EXCLUSIVE.get("owner") == owner:
+        _EXCLUSIVE["owner"] = ""
+        _EXCLUSIVE["until"] = 0.0
+
+
+def exclusive_owner() -> str:
+    if time.time() < float(_EXCLUSIVE.get("until") or 0):
+        return str(_EXCLUSIVE.get("owner") or "")
+    return ""
+
+
+def begin_op(owner: str, wait: float = 0.0, ttl: float = 300.0) -> bool:
+    """占用便携 QQ 操作权（跨切号+发送全程）。wait>0 时等待最多 wait 秒。"""
+    got = _OP_LOCK.acquire(timeout=wait) if wait > 0 else _OP_LOCK.acquire(blocking=False)
+    if got:
+        set_exclusive(owner, ttl=ttl)
+    return got
+
+
+def end_op(owner: str) -> None:
+    clear_exclusive(owner)
+    try:
+        if _OP_LOCK.locked():
+            _OP_LOCK.release()
+    except RuntimeError:
+        pass
+
+
+def op_busy() -> bool:
+    return _OP_LOCK.locked() or bool(exclusive_owner())
+
 # 发布台是 pythonw 无控制台的，子进程默认会各弹一个黑窗口；
 # CREATE_NO_WINDOW 把控制台彻底屏蔽掉。
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)

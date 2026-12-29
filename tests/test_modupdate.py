@@ -330,6 +330,26 @@ class TestSendFlow(ModUpdateTestBase):
         finally:
             conn.close()
 
+    def test_switch_recovers_from_qr_wait(self):
+        self.upload(n=1)
+        calls = []
+
+        def sw(cfg, uin):
+            calls.append(uin)
+            if len(calls) == 1:
+                return {"ok": False, "error": "便携 QQ 当前正在等待 1420286242 扫码登录"}
+            self.world.switches.append(uin)
+            return {"ok": True, "uin": uin}
+
+        stopped = []
+        with mock.patch.object(mc.napcat, "stop", lambda cfg: stopped.append(1) or {"ok": True}):
+            r = mc.start_broadcast(self.app, "2026-12-29", ["9001"], background=False,
+                                   switch_fn=sw, client_fn=self.world.client)
+        self.assertTrue(r["results"] and r["results"][0]["ok"], r)
+        self.assertEqual(stopped, [1])
+        self.assertEqual(self.world.switches, ["2175075194", "3372543343"])
+        self.assertEqual(mc.napcat.exclusive_owner(), "")
+
     def test_switch_failure_marks_failed(self):
         self.upload(n=1)
         bad = lambda cfg, uin: {"ok": False, "error": "timeout"}

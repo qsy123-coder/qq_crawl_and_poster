@@ -925,6 +925,8 @@ def _stage_batch(app, ids, body: dict | None = None) -> dict:
 
 
 def _send_one(app, rid: int, body: dict | None = None) -> dict:
+    if napcat.op_busy():
+        return {"ok": False, "error": "便携 QQ 正被其它任务（如 MOD 群发）占用，请稍后再投递"}
     db = _db(app)
     r = ms.get_record(db, rid)
     if not r:

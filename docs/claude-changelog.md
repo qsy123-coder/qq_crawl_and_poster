@@ -1298,3 +1298,4 @@
 - **实现**：`qq_feed/modupdate_store.py`（`mod_batches/mod_images/mod_deliveries/mod_group_sel` 表）、`modupdate_core.py`（zip 校验/自然排序/拉群/两账号批量发送）、`modupdate_web.py`（`/api/modupdate/*`）、`static/modupdate.html` + `modupdate.js` + `style.css` 的 `.mu-*` 类（登记到 `docs/ui-design-system.md` 第 13 节）；`web.py` 路由挂载；`config.yaml` 新增 `mod_update:`；PRD `docs/mod-update-broadcast-prd.md`；单测 `tests/test_modupdate.py` 15 项。
 - **实测**：用 `每日更新-2026.12.26.zip`（20 张）向 `test1`（1139262251）、`test2`（1015722570）发送成功；群历史确认两群各有一条 217 发出、20 个图片节点的合并消息，随后 337 发 `@[all] 今日 MOD 更新`；`/modupdate` Playwright 截图无 JS 错误；全量单测通过。
 - **修复**：`_member_ok` 对 `get_group_member_info` 超时不再误判“不在群”（重试后若仍为超时则交给发送接口判定）。
+- **2026-12-29 修复**：/modupdate 点击失败「切换到管理员 2175075194 失败：便携 QQ 当前正在等待 1420286242 扫码登录」：`modupdate_core._switch_account` 遇到别的账号停在扫码页时先 `napcat.stop` 再切；新增 `napcat.begin_op/end_op/op_busy` 跨任务占用锁（MOD 群发全程持锁，合并排期 `_tick_one` 让路并顺延 30s，`merged_web._send_one` 被占用时直接返回提示），避免群发中途被排期切号打断；复测 test1/test2 均成功。
