@@ -103,7 +103,7 @@ class LoginSession:
             self.qr_source = src
             log.info("二维码已更新 (%s, %d bytes)", src, len(data))
         else:
-            log.warning("二维码截图失败 (%s)", src)
+            log.debug("二维码暂未就绪 (%s)", src)
         try:
             cur = qrmod.qr_src(page)
         except Exception:

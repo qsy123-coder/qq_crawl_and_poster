@@ -1131,3 +1131,13 @@
   - `qq_feed/browser.py`：`launch()` 新增 `restore`（是否注入落盘 cookie）与 `slow_mo` 参数，登录会话传 `restore=not force, slow_mo=0`。
 - **实测**：同一 profile 副本 + 代理 17891 走 `LoginSession(force=True)`，二维码出图从 **39s → 3.7s**，PNG 123×123 正常可扫；发布台已重启加载新代码。单测仅 `test_napcat_qr` 3 项因当前 QQ 进程在线状态失败（与本次改动无关）。
 - **备份**：`qq_feed/qr.py.bak_qr_fast`、`qq_feed/login_session.py.bak_qr_fast`、`qq_feed/browser.py.bak_qr_fast`。
+
+### 11.10.52 扫码登录在慢代理下显示「密码登录」而不是二维码（2026-12-29）
+
+- **现象**：337（瑞士代理 17892，pd.qq.com 实测 7.4s）点扫码后弹窗里显示的是 ptlogin 的「密码登录」表单（日志 `二维码已更新 (iframe-element, 10852 bytes)`，耗时 14.3s），~46s 后才变成二维码。
+- **根因**：ptlogin iframe 初始 HTML 先渲染「密码登录」视图，JS 资源加载完后才切到扫码视图；`qr.capture` 只等 12s，超时后回退把整个 iframe（密码登录页）截图返回成二维码；隐藏的 `#qrlogin_img` 已在 DOM 但未加载/不可见时也可能被误判。
+- **修复**：
+  - `qq_feed/qr.py`：`capture` 默认等待二维码就绪从 12s 提到 45s；`_capture_qr` 要求元素 `bounding_box()` 可见且 ≥60×60 才取图；若 ptlogin iframe 已存在但码还没好，返回 `(None, "ptlogin-loading")` 交给调用方重试，不再把密码登录页当二维码。
+  - `qq_feed/login_session.py`：`_set_qr` 失败日志降为 debug（重试每 2s 一次，不刷屏）。
+- **实测**：337 profile 副本 + 17892 走 `LoginSession(force=True)`：二维码 4.34s 出图（`iframe:#qrlogin_img`，2269 bytes，PNG 123×123 可扫）；发布台已重启。
+- **备份**：`qq_feed/qr.py.bak_qr_wait`、`qq_feed/login_session.py.bak_qr_wait`。

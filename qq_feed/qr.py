@@ -86,7 +86,13 @@ def _capture_qr(page: Any, out_path: Path | None, wait_ms: int) -> tuple[bytes |
                 continue
             for sel in QR_SELECTORS:
                 try:
-                    if not fr.locator(sel).count():
+                    loc = fr.locator(sel)
+                    if not loc.count():
+                        continue
+                    # 必须真实可见（≥60px 方图）：代理慢时 ptlogin 先渲染「密码登录」
+                    # 视图，二维码 img 可能已在 DOM 但隐藏/未加载，此时不能当二维码截。
+                    box = loc.first.bounding_box()
+                    if not box or box["width"] < 60 or box["height"] < 60:
                         continue
                     st = fr.evaluate(_JS_STATE, sel) or {}
                     kind = st.get("kind")
@@ -107,10 +113,8 @@ def _capture_qr(page: Any, out_path: Path | None, wait_ms: int) -> tuple[bytes |
                     if data and data[:8] == b"\x89PNG\r\n\x1a\n":
                         return _write(data, out_path), f"iframe:{sel}"
                     # 2) 主页面 clip 截图（禁用 el.screenshot：跨域 iframe 会等字体 25s+）
-                    box = fr.locator(sel).first.bounding_box()
-                    if box and box["width"] >= 60 and box["height"] >= 60:
-                        data = page.screenshot(clip=box)
-                        return _write(data, out_path), f"iframe:{sel}"
+                    data = page.screenshot(clip=box)
+                    return _write(data, out_path), f"iframe:{sel}"
                 except Exception:
                     continue
         time.sleep(0.1)
@@ -118,7 +122,7 @@ def _capture_qr(page: Any, out_path: Path | None, wait_ms: int) -> tuple[bytes |
 
 
 def capture(page: Any, out_path: Path | None = None,
-            wait_ms: int = 12_000) -> tuple[bytes | None, str]:
+            wait_ms: int = 45_000) -> tuple[bytes | None, str]:
     """截当前登录二维码。返回 (png 字节或 None, 来源标记)。"""
     try:
         page.wait_for_selector("iframe[src*='ptlogin2'], iframe[src*='xui']", timeout=8_000)
@@ -130,6 +134,14 @@ def capture(page: Any, out_path: Path | None = None,
     data, src = _capture_qr(page, out_path, wait_ms)
     if data:
         return data, src
+
+    # ptlogin iframe 已出现但二维码还没加载完（慢代理下先渲染「密码登录」视图，
+    # 资源加载好才切到扫码）：不要把密码登录页返回给前端，交给调用方稍后重试。
+    try:
+        if any(is_ptlogin(f) for f in page.frames):
+            return None, "ptlogin-loading"
+    except Exception:
+        pass
 
     # 2) iframe 元素整体（用 page.screenshot clip，不要元素截图）
     try:
