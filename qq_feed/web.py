@@ -372,6 +372,110 @@ class App:
         for uin in self.accounts:
             self.login.setdefault(uin, None)
 
+    # ---------- 新频道 / 新账号自动加入频道（避免暂无发帖权限） ----------
+    def join_accounts_to_channel_async(self, guild_number: str, name: str = "",
+                                       share_url: str = "", skip_uins=()) -> None:
+        threading.Thread(target=self._join_accounts_to_channel,
+                         args=(str(guild_number), str(name or ""), str(share_url or ""),
+                               tuple(skip_uins or ())), daemon=True).start()
+
+    def _join_accounts_to_channel(self, guild_number: str, name: str,
+                                  share_url: str, skip_uins: tuple) -> None:
+        try:
+            time.sleep(2)
+            ch = {"guild_number": guild_number, "name": name or guild_number,
+                  "share_url": share_url or f"https://pd.qq.com/g/{guild_number}"}
+            for a in cfgmod.accounts(self.cfg):
+                if not a.get("enabled") or a["uin"] in skip_uins:
+                    continue
+                for attempt in (1, 2):
+                    try:
+                        ok, detail = expandmod.join_channel(self, a, ch)
+                    except Exception as e:
+                        ok, detail = False, f"{type(e).__name__}: {e}"
+                    if ok:
+                        log.info("新频道 %s：账号 %s 已加入（%s）", guild_number, a["uin"], detail)
+                        break
+                    if "被占用" in str(detail) and attempt == 1:
+                        time.sleep(15)
+                        continue
+                    log.warning("新频道 %s：账号 %s 自动加入失败：%s",
+                                guild_number, a["uin"], detail)
+                    break
+        except Exception:
+            log.exception("新频道自动加入账号失败：%s", guild_number)
+
+    def join_account_to_targets_async(self, uin: str) -> None:
+        threading.Thread(target=self._join_account_to_targets,
+                         args=(str(uin),), daemon=True).start()
+
+    def _join_account_to_targets(self, uin: str) -> None:
+        try:
+            time.sleep(3)
+            db = self.db()
+            try:
+                tgs = tmod.enabled_targets(self.cfg, db)
+            finally:
+                db.close()
+            acc = next((a for a in cfgmod.accounts(self.cfg)
+                        if str(a["uin"]) == str(uin)), None)
+            if not acc:
+                return
+            for t in tgs:
+                gn = str(t.get("guild_number") or "")
+                if not gn:
+                    continue
+                ch = {"guild_number": gn, "guild_id": t.get("guild_id") or "",
+                      "name": t.get("name") or gn,
+                      "share_url": t.get("share_url") or f"https://pd.qq.com/g/{gn}"}
+                try:
+                    ok, detail = expandmod.join_channel(self, acc, ch)
+                except Exception as e:
+                    ok, detail = False, f"{type(e).__name__}: {e}"
+                if ok:
+                    log.info("新账号 %s 已加入频道 %s（%s）", uin, gn, detail)
+                else:
+                    log.warning("新账号 %s 加入频道 %s 失败：%s", uin, gn, detail)
+        except Exception:
+            log.exception("新账号自动加入发布频道失败：%s", uin)
+
+    def _join_target_with_ctx(self, ctx, tcfg: dict) -> bool:
+        """用发布账号当前浏览器上下文打开目标频道并点「加入频道」。"""
+        try:
+            page = browsemod.first_page(ctx)
+            url = tcfg.get("share_url") or f"https://pd.qq.com/g/{tcfg.get('guild_number')}"
+            page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+            state: dict = {}
+            deadline = time.time() + 15
+            while time.time() < deadline:
+                page.wait_for_timeout(800)
+                state = expandmod._join_page_state(page)
+                if state.get("my") or state.get("join_visible"):
+                    page.wait_for_timeout(1500)
+                    state = expandmod._join_page_state(page)
+                    break
+            name = str(tcfg.get("name") or state.get("title") or "")
+            if expandmod._is_joined_state(state, name):
+                return True
+            if not expandmod._click_join_button(page):
+                return False
+            for i in range(10):
+                page.wait_for_timeout(800)
+                if i == 1:
+                    try:
+                        expandmod._click_confirm_dialog(page)
+                    except Exception:
+                        pass
+                st = expandmod._join_page_state(page)
+                if expandmod._is_joined_state(st, str(tcfg.get("name") or st.get("title") or "")):
+                    return True
+                if not st.get("join_visible") and i >= 2:
+                    return True
+            return False
+        except Exception as e:
+            log.warning("当前浏览器加入目标 %s 失败：%s", tcfg.get("guild_number"), e)
+            return False
+
     def lock_for(self, uin: str) -> threading.Lock:
         """按 profile 目录取锁：同一账号的发布/扫码串行，不同账号互不影响。"""
         a = self.accounts.get(uin)
@@ -588,8 +692,20 @@ class App:
                     pass
             executed += 1
             tmeta: dict = {}
-            ok, detail = publish_post(ctx, self.cfg, post, dry_run=False, meta=tmeta,
-                                      target=tcfg)
+            joined_try = False
+            while True:
+                tmeta.clear()
+                ok, detail = publish_post(ctx, self.cfg, post, dry_run=False,
+                                          meta=tmeta, target=tcfg)
+                if ok or joined_try or not (
+                        "no-permission" in str(detail)
+                        or "暂无发帖权限" in str(detail)):
+                    break
+                joined_try = True
+                log.info("目标 %s 提示暂无发帖权限，账号 %s 尝试加入频道后重试",
+                         tname, uin)
+                if not self._join_target_with_ctx(ctx, tcfg):
+                    break
             if not ok and ("no-request" in detail or "no-confirmation" in detail):
                 try:
                     vok, vid = verify_published(self.cfg, post.get("text") or "",
@@ -1416,6 +1532,10 @@ class App:
             if not s.new_existing:
                 self.reload_accounts()
                 self.last_log = f"已通过扫码添加账号 {uin}"
+                try:
+                    self.join_account_to_targets_async(uin)
+                except Exception:
+                    log.warning("启动新账号自动加入频道失败", exc_info=True)
             else:
                 self.last_log = f"账号 {uin} 已存在，已更新登录态"
             try:
@@ -2002,6 +2122,12 @@ class Handler(BaseHTTPRequestHandler):
                     warns.append("未返回频道号，无法接入发布台")
                 if warns:
                     r["warnings"] = warns
+                if gn:
+                    try:
+                        self.app.join_accounts_to_channel_async(
+                            gn, out_name, share, skip_uins=[uin])
+                    except Exception:
+                        log.warning("启动新频道自动加入账号失败", exc_info=True)
             return self._send(200 if r.get("ok") else 400, r)
         if path.startswith("/api/guild/targets/") and path.endswith("/enabled"):
             gn = urllib.parse.unquote(

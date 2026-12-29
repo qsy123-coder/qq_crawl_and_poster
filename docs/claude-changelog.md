@@ -1278,3 +1278,16 @@
   - `index.html`：账号弹窗去掉 QQ 号输入框，按钮改「添加账号（扫码）」；`app.js`：点击后调用新账号扫码会话（`qr/login/status?uin=__new__` 轮询，成功 toast 自动添加的 uin 并刷新账号列表，已存在则提示更新登录态）。
 - **验证**：Playwright 实测账号弹窗无 QQ 号输入框，点「添加账号（扫码）」3.0s 弹出二维码并进入 `waiting`，关闭 QR 后会话取消、临时 profile 清理；新增 `tests/test_login_new_account.py` 3 项（cookie 识别 uin/昵称、已有账号不重复、新账号移动 profile 并写 accounts.yaml）；全量 167 项单测通过。
 - **备份**：`qq_feed/{login_session.py,web.py}.bak_qradd`、`qq_feed/static/{index.html,app.js}.bak_qradd`、`docs/ui-design-system.md.bak_qradd`。
+
+### 11.10.66 修复今日超时未发 #471：新频道未加入导致「暂无发帖权限」（2026-12-29）
+
+- **现象**：`#471 想要一个穹和一样的妹妹吗` 19:38 发布时主频道（Cosplay美少女鉴赏频道）成功，新频道（爱看cos的加菲猫 pd47398793）失败 `no-permission: 页面提示「暂无发帖权限」`，帖进入 2 分钟后重试并出现在「超时未发」。
+- **根因**：爱看cos的加菲猫由 2175075194 创建，只有创建账号是成员；1420286242 等其它轮转账号没加入该频道，无法发帖。
+- **修复**：
+  - 用 `expand.join_channel` 让 `1420286242 / 3372543343 / 1512411401` 全部加入 `pd47398793`（均返回「加入成功」）；随后手动 `POST /api/posts/471/publish`，只补发失败的新频道目标：19:41:35 成功 `B_6f9c336bac1406001441152216269931450X60`，帖子 `published`，两个频道均 published，overdue=0。
+  - 防复发（`qq_feed/web.py`）：
+    - 创建频道成功后台线程 `join_accounts_to_channel_async`：除创建账号外，其余启用的发布账号自动加入新频道；
+    - 扫码新增账号成功后台 `join_account_to_targets_async`：新账号自动加入所有当前启用的发布频道（主频道+新建频道）；
+    - 发布时兜底 `_join_target_with_ctx`：若某目标仍报 `no-permission/暂无发帖权限`，用当前账号浏览器打开目标频道点加入后立即重试该目标一次，不再直接判失败。
+  - 修正 `test_daily_posts_override` 以适应新增第 4 个账号（动态计算自动折算上限/均分），全量 167 项单测通过；发布台已重启。
+- **备份**：`qq_feed/web.py.bak_autojoin`。

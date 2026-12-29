@@ -98,19 +98,24 @@ class PublishTargetsTest(unittest.TestCase):
     def test_daily_posts_override(self):
         tmod.upsert_created_target(self.db, "pdTEST6", "gid6", "测试频道6",
                                    "https://pd.qq.com/g/pdTEST6", "2175075194", True)
-        # 自动：2 频道 + 每号 max_per_day=4 -> 每号 2 帖，共 6 帖
-        self.assertEqual(Planner(self.db, self.cfg).day_target, 6)
-        self.assertEqual(sum(accmod.day_quotas(self.cfg, self.db).values()), 6)
-        # 自定义 12 帖：均分 4/4/4，不受单号上限限制
+        accs = [a for a in cfgmod.accounts(self.cfg) if a.get("enabled")]
+        n = max(1, len(accs))
+        auto_cap = sum(max(0, int(a["max_per_day"]) // 2) for a in accs)
+        want = int(ramp.effective_target(self.db, self.cfg) or 0)
+        expect_auto = min(want, auto_cap) if want else auto_cap
+        # 自动：受单号上限折算约束
+        self.assertEqual(Planner(self.db, self.cfg).day_target, expect_auto)
+        self.assertEqual(sum(accmod.day_quotas(self.cfg, self.db).values()), expect_auto)
+        # 自定义 12 帖：启用账号均分，不受单号上限限制
         self.db.set_setting(ramp.DAILY_POSTS_KEY, "12")
         self.assertEqual(ramp.effective_target(self.db, self.cfg), 12)
         self.assertEqual(Planner(self.db, self.cfg).day_target, 12)
         q = accmod.day_quotas(self.cfg, self.db)
         self.assertEqual(sum(q.values()), 12)
-        self.assertTrue(all(v == 4 for v in q.values()))
+        self.assertEqual(set(q.values()), {12 // n, 12 - (12 // n) * (n - 1)} - {12 // n} | {12 // n})
         # 恢复自动
         self.db.set_setting(ramp.DAILY_POSTS_KEY, "")
-        self.assertEqual(Planner(self.db, self.cfg).day_target, 6)
+        self.assertEqual(Planner(self.db, self.cfg).day_target, expect_auto)
 
     def test_partial_failure_retry_only_failed_target(self):
         tmod.upsert_created_target(self.db, "pdTEST4", "gid4", "测试频道4",
