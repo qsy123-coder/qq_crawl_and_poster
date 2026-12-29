@@ -351,6 +351,8 @@ async function loadState() {
 
     renderTargetsPanel(s.publish_targets || {});
     renderDailyPanel(s);
+    renderScheduleOverview(s);
+    renderAccountLimits(s);
     const navPs = $('#nav-publish-summary');
     if (navPs) {
       const nCh = ((s.publish_targets || {}).targets || []).length;
@@ -1796,6 +1798,93 @@ function renderDailyPanel(s) {
   if (document.activeElement !== inp) inp.value = n || '';
   sum.textContent = `${ov ? '自定义' : '自动'}：每天 ${n} 帖（每个启用频道各 ${n} 条）`;
   if (hint) hint.textContent = `每条帖子同时发到 ${N} 个启用频道，共 ${n * N} 次频道发布/天；保存后点「一键排期」按新数量重铺`;
+}
+
+/* ---------------- 排期概况 / 账号额度 ---------------- */
+function renderScheduleOverview(s) {
+  const box = $('#sched-factors');
+  const sum = $('#sched-summary');
+  const note = $('#sched-note');
+  if (!box) return;
+  const inv = s.inventory || {};
+  const rp = s.ramp || {};
+  const tinfo = s.publish_targets || {};
+  const targets = tinfo.targets || [];
+  const enabledCh = targets.filter(t => t.enabled).length || tinfo.target_count || 1;
+  const dayN = +(s.daily_posts || inv.target_per_day || 0);
+  const ov = +(s.daily_posts_override || 0);
+  const accs = (s.accounts || []).filter(a => a.enabled);
+  const capSum = accs.reduce((n, a) => n + (+a.configured_max_per_day || 0), 0);
+  const autoCap = accs.reduce((n, a) => n + Math.floor((+a.configured_max_per_day || 0) / enabledCh), 0);
+  const perLimit = +(inv.per_account_limit || 0);
+  const days = +(inv.days || 0);
+  const sched = +(inv.scheduled || 0);
+  const target = +(inv.target || 0);
+  const pool = +(inv.pool_available || 0);
+  const rampTarget = +(rp.target || 0);
+  const stage = (+rp.stage || 0) + 1;
+  const stageN = rp.stage_count || ((rp.stages || []).length) || '-';
+  const rows = [
+    ['当前已排期', `<b>${sched}</b> 条（约 ${inv.days_actual ?? 0} 天）`],
+    ['每日发布条数', ov ? `自定义 <b>${dayN}</b> 帖/天` : `自动 <b>${dayN}</b> 帖/天（档位目标 ${rampTarget} / 账号折算 ${autoCap}）`],
+    ['启用发布频道', `${enabledCh} 个（每条帖同时发到 ${enabledCh} 个频道，共 ${dayN * enabledCh} 次频道发布/天）`],
+    ['库存天数', `<b>${days}</b> 天（可在下面「排期库存」修改）`],
+    ['库存目标', `${days} 天 × ${dayN} 帖/天 = <b>${target}</b> 条`],
+    ['每号库存上限', perLimit ? `${perLimit} 条/号` : '不限（0）'],
+    ['已通过池可分配', `<b>${pool}</b> 条（重铺时最多能补这么多新帖）`],
+    ['发帖档位', `第 ${stage}/${stageN} 档 · 目标 ${rampTarget} 条/天` +
+      (rp.hold ? ' · 已熔断/回退，待点「继续爬坡」' : '') + (rp.completed ? ' · 已到最高档' : '')],
+    ['账号总额度', `${accs.length} 个启用账号，每日上限合计 ${capSum}（频道发布次数）；自动模式折算上限 ${autoCap} 帖/天`],
+  ];
+  if (ov) rows.push(['当前规则', '已设置自定义每日发布条数，优先于档位和单号上限，在启用账号间均分']);
+  box.innerHTML = rows.map(([k, v]) =>
+    `<div class="factor-row"><span class="fk">${esc(k)}</span><span class="fv">${v}</span></div>`).join('');
+  if (sum) sum.textContent = `排期 ${sched}/${target} 条 · 库存 ${days} 天 · 每帖 ${enabledCh} 频道`;
+  if (note) {
+    note.textContent = `最终排期条数 ≈ min(库存目标 ${target}, 现有可重铺排期 + 已通过可分配 ${pool})，同时受时间窗口与账号间隔限制；改完数字后点侧栏「一键排期」重铺。`;
+  }
+}
+
+let lastAcctLimSig = '';
+function renderAccountLimits(s) {
+  const box = $('#acct-limits');
+  const sum = $('#acct-lim-summary');
+  if (!box) return;
+  if (box.contains(document.activeElement)) return;
+  const accs = (s.accounts || []).filter(a => a.enabled);
+  const N = Math.max(1, ((s.publish_targets || {}).target_count) || 1);
+  const autoCap = accs.reduce((n, a) => n + Math.floor((+a.configured_max_per_day || 0) / N), 0);
+  const sig = JSON.stringify(accs.map(a => [a.uin, a.name, a.configured_max_per_day, a.gap_minutes])) + '|' + N;
+  if (sig === lastAcctLimSig) return;
+  lastAcctLimSig = sig;
+  if (sum) sum.textContent = `${accs.length} 个账号 · 自动模式折算上限 ${autoCap} 帖/天`;
+  if (!accs.length) { box.innerHTML = '<div class="guild-target-empty">没有启用的发布账号</div>'; return; }
+  box.innerHTML = accs.map(a => `<div class="acct-limit-row" data-uin="${esc(a.uin)}">
+    <span class="al-name">${esc(a.name || a.uin)}</span><span class="al-uin">${esc(a.uin)}</span>
+    <span class="sp"></span>
+    <label>每日上限 <input class="input num al-cap" type="number" min="1" max="100" value="${+a.configured_max_per_day || 0}" title="频道发布次数上限"></label>
+    <label>间隔m <input class="input num al-gap" type="number" min="5" max="1440" value="${+a.gap_minutes || 90}"></label>
+    <button type="button" class="btn ghost small al-save">保存</button>
+  </div>`).join('');
+  box.querySelectorAll('.al-save').forEach(b => {
+    b.onclick = async () => {
+      const row = b.closest('.acct-limit-row');
+      const uin = row.dataset.uin;
+      const cap = parseInt(row.querySelector('.al-cap').value, 10);
+      const gap = parseInt(row.querySelector('.al-gap').value, 10);
+      if (!Number.isFinite(cap) || cap < 1 || cap > 100) return toast('每日上限范围 1–100', true);
+      if (!Number.isFinite(gap) || gap < 5 || gap > 1440) return toast('间隔范围 5–1440 分钟', true);
+      b.disabled = true;
+      try {
+        await api('/api/accounts/limits', {
+          method: 'POST', body: JSON.stringify({ uin, max_per_day: cap, gap_minutes: gap }),
+        });
+        toast(`已保存账号 ${uin}：每日上限 ${cap}、间隔 ${gap} 分钟`);
+        lastAcctLimSig = '';
+        await loadState();
+      } catch (e) { toast('保存失败：' + e.message, true); b.disabled = false; }
+    };
+  });
 }
 
 async function saveDailyPosts(auto) {

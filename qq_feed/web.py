@@ -2095,6 +2095,26 @@ class Handler(BaseHTTPRequestHandler):
                 return self._err(409, str(e))
             self.app.reload_accounts()
             return self._send(200, {"ok": True, "uin": uin})
+        if path == "/api/accounts/limits":
+            uin = str(body.get("uin") or "").strip()
+            acc = self.app.accounts.get(uin)
+            if not acc:
+                return self._err(404, "没找到该账号")
+            try:
+                cap = int(body.get("max_per_day"))
+                gap = int(body.get("gap_minutes"))
+            except (TypeError, ValueError):
+                return self._err(400, "每日上限和间隔必须是数字")
+            if not (1 <= cap <= 100):
+                return self._err(400, "每日上限范围 1–100")
+            if not (5 <= gap <= 1440):
+                return self._err(400, "间隔范围 5–1440 分钟")
+            ok = cfgmod.set_account_limits(self.app.cfg, uin, cap, gap)
+            if not ok:
+                return self._err(404, "没找到该账号配置")
+            self.app.reload_accounts()
+            return self._send(200, {"ok": True, "uin": uin,
+                                    "max_per_day": cap, "gap_minutes": gap})
         if path == "/api/accounts/remove":
             uin = str(body.get("uin") or "").strip()
             acc = self.app.accounts.get(uin)

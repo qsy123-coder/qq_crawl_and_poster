@@ -1239,6 +1239,19 @@ select.input { cursor: pointer; }
 .daily-num { width: 72px; padding: 5px 8px; font-size: 12.5px; }
 .daily-unit { font-size: 12px; color: var(--bark-55); }
 .daily-panel .guild-target-empty { margin-top: 4px; line-height: 1.5; }
+.sched-factors { display: flex; flex-direction: column; gap: 5px; }
+.factor-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; font-size: 12px; line-height: 1.5; }
+.factor-row .fk { color: var(--bark-55); flex: 0 0 auto; }
+.factor-row .fv { color: var(--bark); text-align: right; min-width: 0; }
+.factor-row .fv b { font-weight: 600; }
+.factor-note { margin-top: 5px; font-size: 11.5px; line-height: 1.55; color: var(--bark-40); }
+.acct-limits { display: flex; flex-direction: column; gap: 6px; }
+.acct-limit-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 5px 8px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--linen); font-size: 12px; }
+.acct-limit-row .al-name { font-weight: 500; color: var(--bark); }
+.acct-limit-row .al-uin { color: var(--bark-40); font-size: 11.5px; }
+.acct-limit-row .sp { flex: 1 1 auto; }
+.acct-limit-row label { display: inline-flex; align-items: center; gap: 4px; color: var(--bark-55); }
+.acct-limit-row input { width: 56px; padding: 4px 6px; font-size: 12px; }
 .tp-tag { font-size: 11px; padding: 1px 7px; border-radius: var(--radius-btn); background: var(--cream); color: var(--bark-55); }
 .tp-tag.ok { background: rgba(139, 157, 119, .25); color: var(--ok); }
 .tp-tag.warn { background: var(--danger-bg); color: var(--danger-ink); }

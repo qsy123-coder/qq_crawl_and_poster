@@ -241,6 +241,65 @@ def remove_extra_account(uin: str) -> bool:
     return True
 
 
+def _update_config_yaml_account_limits(uin: str, max_per_day: int,
+                                       gap_minutes: int) -> bool:
+    """只改 config.yaml 对应账号块里的 max_per_day/gap_minutes，保留注释与结构。"""
+    p = DEFAULT_CONFIG
+    if not p.is_file():
+        return False
+    try:
+        text = p.read_text(encoding="utf-8")
+    except Exception:
+        return False
+    pat = re.compile(
+        r'(?ms)^  - uin:\s*["\']?' + re.escape(str(uin)) +
+        r'["\']?[ \t]*\n.*?(?=^  - uin:|\n\S|\Z)')
+    m = pat.search(text)
+    if not m:
+        return False
+    block = m.group(0)
+    nb = block
+    for key, val in (("max_per_day", int(max_per_day)), ("gap_minutes", int(gap_minutes))):
+        if re.search(rf"(?m)^    {key}:", nb):
+            nb = re.sub(rf"(?m)^(    {key}:[ \t]*)\d+",
+                        lambda mm, v=val: mm.group(1) + str(v), nb, count=1)
+        else:
+            nb = nb.rstrip("\n") + f"\n    {key}: {val}\n"
+    if nb == block:
+        return False
+    try:
+        p.write_text(text[:m.start()] + nb + text[m.end():], encoding="utf-8")
+        return True
+    except Exception:
+        return False
+
+
+def set_account_limits(cfg: dict, uin: str, max_per_day: int,
+                       gap_minutes: int) -> bool:
+    """更新账号每日上限/间隔：data/accounts.yaml 的追加账号 + config.yaml 账号。"""
+    uin = str(uin or "").strip()
+    cap = max(1, min(100, int(max_per_day)))
+    gap = max(5, min(1440, int(gap_minutes)))
+    hit = False
+    items = extra_accounts()
+    changed = False
+    for x in items:
+        if str(x.get("uin")) == uin:
+            x["max_per_day"] = cap
+            x["gap_minutes"] = gap
+            hit = changed = True
+    if changed:
+        save_extra_accounts(items)
+    for a in (cfg.get("accounts") or []):
+        if isinstance(a, dict) and str(a.get("uin")) == uin:
+            a["max_per_day"] = cap
+            a["gap_minutes"] = gap
+            hit = True
+    if _update_config_yaml_account_limits(uin, cap, gap):
+        hit = True
+    return hit
+
+
 def proxy_overrides() -> dict:
     """网页里保存的账号代理覆盖：{uin: {proxy, proxy_expected_ip}}。"""
     p = PROXIES_FILE
