@@ -188,14 +188,14 @@ tg:
       name: "二次元mmd/galgame cg分享"
       enabled: true
   channel:
-    id: "-1005803047315"           # 目标频道 numeric id（-100...）或 @username
-    username: "sese_channel"
+    id: "-1006050202832"           # 目标频道 numeric id（-100...）或 @username
+    username: "sese_cosplay"
     bot_token: ""                  # 放 data/tg_secrets.yaml（已 gitignore）
-    discussion_group: "@sese_talk"   # 讨论群 https://t.me/sese_talk
+    discussion_group: "@sese_cosplay_talk"   # 新频道讨论群 https://t.me/sese_cosplay_talk
     website_url: "https://soramy.com/"   # AI 酒馆网站，用于 ?start= 归因
     signature: |-
-      @sese_channel
-      #二次元 #动漫 #3D同人 #Cosplay #美少女 #AI酒馆
+      @sese_cosplay
+      #二次元 #动漫 #3D同人 #Cosplay #美少女 #galgame #AI酒馆
     ad_text: "更多二次元内容请访问：soramy.com"
     nsfw: true
   collect:
@@ -204,7 +204,7 @@ tg:
     jpeg_quality: 86
     max_media_mb: 20
     include_videos: false          # 下载模式开关（video_mode 为空时生效）
-    video_mode: download           # 账号受限期间改为下载小视频走 Bot API；恢复后改回 forward
+    video_mode: forward            # 新号是 @sese_cosplay 频道主，服务器端转发大视频
     max_video_mb: 15               # download 模式只下载 <=15MB 的视频
     interval_minutes: 30           # 定时采集间隔（0=关闭）
   publish:
@@ -227,16 +227,16 @@ tg:
     welcome_text: "欢迎来到本频道讨论群。点击下方按钮进入网站。"
     admin_ids: []
   discussion:
-    enabled: false                 # 主号被冻结期间关闭自动评论
-    auto_comment: false
+    enabled: true
+    auto_comment: true
     comment_template: |-
       更多福利/合集 👉 {link}
       频道 @{channel}｜交流群 {group}
-    group_title: "二次元涩涩交流群｜3D同人·Cosplay·AI酒馆"
-    group_about: "二次元涩涩分享频道 @sese_channel 的讨论群：3D同人动漫、MMD、Cosplay、美少女图集、galgame CG、AI酒馆福利，更多内容 soramy.com"
+    group_title: "Cosplay美少女交流群｜3D同人·AI酒馆"
+    group_about: "Cosplay美少女图集频道 @sese_cosplay 的讨论群：二次元涩涩、3D同人、MMD、Cosplay、galgame CG、AI酒馆福利，更多内容 soramy.com"
     pinned_nav_text: |-
-      📌 本群是 @sese_channel 的讨论群
-      频道：https://t.me/sese_channel
-      更多福利与合集：https://soramy.com/?start=group_pin
-      每日更新二次元涩涩、3D同人、Cosplay、galgame CG、AI酒馆福利，欢迎在评论区交流～
+      📌 本群是 @sese_cosplay 的讨论群
+      频道：https://t.me/sese_cosplay
+      更多福利与合集：https://soramy.com/?start=cosplay_group_pin
+      每日更新 Cosplay美少女、3D同人、二次元涩涩、galgame CG、AI酒馆福利，欢迎在评论区交流～
     delay_seconds: 4
