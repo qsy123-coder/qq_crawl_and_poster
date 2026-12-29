@@ -204,7 +204,7 @@ tg:
     jpeg_quality: 86
     max_media_mb: 20
     include_videos: false          # 下载模式开关（video_mode 为空时生效）
-    video_mode: forward            # forward=视频服务器端转发（免下载）；download=下载小视频；skip=跳过
+    video_mode: download           # 账号受限期间改为下载小视频走 Bot API；恢复后改回 forward
     max_video_mb: 15               # download 模式只下载 <=15MB 的视频
     interval_minutes: 30           # 定时采集间隔（0=关闭）
   publish:
@@ -214,6 +214,8 @@ tg:
     max_per_day: 40                # 每日自动发布上限（0=不限）
     interval_seconds: 3
     user_fallback: true            # >45MB 视频用 Telethon 账号上传（Bot API 上限 50MB）
+    forward_fallback: true         # 转发失败时下载源媒体改走 Bot API（≤45MB）
+    fallback_limit_mb: 45
     auto_approve: true             # 采集入库的待审帖自动排期发布（批量搬运）
     auto_gap_minutes: 20           # 自动排期每条间隔 20 分钟（全天均匀铺量）
     window: ["08:10", "23:00"]     # 服务器发布窗口（本地也生效；空=全天）
@@ -225,8 +227,8 @@ tg:
     welcome_text: "欢迎来到本频道讨论群。点击下方按钮进入网站。"
     admin_ids: []
   discussion:
-    enabled: true
-    auto_comment: true
+    enabled: false                 # 主号被冻结期间关闭自动评论
+    auto_comment: false
     comment_template: |-
       更多福利/合集 👉 {link}
       频道 @{channel}｜交流群 {group}

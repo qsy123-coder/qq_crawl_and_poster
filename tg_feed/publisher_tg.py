@@ -14,6 +14,8 @@ import json
 import logging
 import mimetypes
 import os
+import shutil
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -244,6 +246,126 @@ async def _forward_user_async(cfg: dict, post: dict, text: str) -> list[int]:
         await client.disconnect()
 
 
+def _media_ext_hint(msg) -> str:
+    try:
+        if getattr(msg, "photo", None):
+            return ".jpg"
+        doc = getattr(msg, "document", None)
+        mime = str(getattr(doc, "mime_type", "") or "").lower() if doc else ""
+        if mime.startswith("video/"):
+            return ".mp4"
+        if mime.startswith("image/"):
+            return "." + (mime.split("/", 1)[1].split(";")[0].replace("jpeg", "jpg") or "jpg")
+    except Exception:
+        pass
+    return ""
+
+
+async def _download_forward_async(cfg: dict, post: dict) -> tuple[list, Path]:
+    """用户账号转发受限时的回退：只读下载源媒体，交给 Bot API 上传（总计 ≤45MB）。"""
+    from telethon import TelegramClient
+    from .collector_tg import _parse_proxy, normalize_channel
+    tg = tgcfg.tg_cfg(cfg)
+    api = tg.get("api") or {}
+    api_id = int(api.get("api_id") or 0)
+    api_hash = str(api.get("api_hash") or "")
+    if not api_id or not api_hash:
+        raise RuntimeError("tg.api.api_id/api_hash 未配置")
+    session = str(tgcfg.resolve_path(api.get("session"), "data/tg/main"))
+    raw = post.get("raw") or {}
+    ids = raw.get("msg_ids") or [int(post.get("source_msg_id") or 0)]
+    ids = [int(x) for x in ids if int(x or 0) > 0]
+    src = normalize_channel(post.get("source_channel") or raw.get("source_channel") or "")
+    if not src or not ids:
+        raise RuntimeError("回退参数不完整（source_channel/msg_ids）")
+    limit_mb = int((tg.get("publish") or {}).get("fallback_limit_mb", BOT_UPLOAD_LIMIT_MB) or BOT_UPLOAD_LIMIT_MB)
+    limit = limit_mb * 1024 * 1024
+    tmpdir = Path(tempfile.mkdtemp(prefix="tg_fwd_"))
+    client = TelegramClient(session, api_id, api_hash, proxy=_parse_proxy(api.get("proxy") or ""))
+    try:
+        await client.connect()
+        if not await client.is_user_authorized():
+            raise RuntimeError("Telethon session 未登录")
+        src_ent = await client.get_entity(src)
+        got = await client.get_messages(src_ent, ids=ids)
+        msgs = got if isinstance(got, list) else [got]
+        files: list[Path] = []
+        total = 0
+        for i, m in enumerate(msgs):
+            if not m or not getattr(m, "media", None):
+                continue
+            dst = tmpdir / f"{i:02d}"
+            p = await client.download_media(m, file=str(dst))
+            if not p:
+                continue
+            p = Path(p)
+            ext = _media_ext_hint(m)
+            if not p.suffix and ext:
+                q = p.with_suffix(ext)
+                p.rename(q)
+                p = q
+            total += p.stat().st_size
+            if total > limit:
+                raise RuntimeError(f"源媒体超过 {limit_mb}MB，Bot API 发不了（需可用用户账号转发）")
+            files.append(p)
+        if not files:
+            raise RuntimeError("源消息没有可下载的媒体")
+        items = []
+        for p in files:
+            item = _media_item(p)
+            if item:
+                items.append((p, item))
+        if not items:
+            raise RuntimeError("源媒体格式无法通过 Bot API 上传")
+        return items, tmpdir
+    except Exception:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        raise
+    finally:
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+
+
+def _send_items_bot(cfg: dict, chat_id: str, items: list, caption: str) -> tuple[list[int], str]:
+    """把已下载的本地媒体通过 Bot API 发送（单文件或 10 图相册）。"""
+    client = _client_for(cfg)
+    call = client.call
+    ids: list[int] = []
+
+    def _single(path: Path, item):
+        kind, mime, data = item
+        method = "sendVideo" if kind == "video" else "sendPhoto"
+        field = "video" if kind == "video" else "photo"
+        res = call(method, {"chat_id": chat_id, "caption": caption}, {
+            field: (path.name, data, mime)})
+        return int(res.get("message_id") or 0) if isinstance(res, dict) else 0
+
+    def _album(chunk, cap):
+        media, files = [], {}
+        for i, (path, (kind, mime, data)) in enumerate(chunk):
+            key = f"file{i}"
+            files[key] = (path.name, data, mime)
+            ent = {"type": "photo" if kind == "photo" else "video", "media": f"attach://{key}"}
+            if i == 0 and cap:
+                ent["caption"] = cap
+            media.append(ent)
+        res = call("sendMediaGroup", {"chat_id": chat_id,
+                                      "media": json.dumps(media, ensure_ascii=False)}, files)
+        return [int(x.get("message_id") or 0) for x in (res or []) if isinstance(x, dict)]
+
+    try:
+        if len(items) == 1:
+            ids.append(_single(*items[0]))
+        else:
+            for ci, chunk in enumerate(list(_chunks(items, 10))):
+                ids.extend(_album(chunk, caption if ci == 0 else ""))
+    except TgAPIError as e:
+        return [], str(e)
+    return [x for x in ids if x], ""
+
+
 def send_post(cfg: dict, store: TgStore, post: dict, dry_run: bool = False,
               sender=None) -> dict:
     """发送单条帖子。sender(method, params, files) 可注入用于测试。"""
@@ -273,7 +395,25 @@ def send_post(cfg: dict, store: TgStore, post: dict, dry_run: bool = False,
             return {"ok": True, "msg_ids": ids, "caption": caption, "token": tok,
                     "backend": "forward"}
         except Exception as e:
-            return {"ok": False, "error": f"服务器端转发失败: {e}"}
+            ferr = str(e)
+            fb_cfg = tg.get("publish") or {}
+            if sender is None and fb_cfg.get("forward_fallback", True):
+                tmpdir = None
+                try:
+                    items_fb, tmpdir = asyncio.run(_download_forward_async(cfg, post))
+                    ids_fb, berr = _send_items_bot(cfg, chat_id, items_fb, caption)
+                    if ids_fb:
+                        return {"ok": True, "msg_ids": ids_fb, "caption": caption, "token": tok,
+                                "backend": "forward_fallback"}
+                    return {"ok": False,
+                            "error": f"服务器端转发失败: {ferr}; Bot 回退上传失败: {berr}"}
+                except Exception as e2:
+                    return {"ok": False,
+                            "error": f"服务器端转发失败: {ferr}; Bot 回退失败: {e2}"}
+                finally:
+                    if tmpdir is not None:
+                        shutil.rmtree(tmpdir, ignore_errors=True)
+            return {"ok": False, "error": f"服务器端转发失败: {ferr}"}
     if not items:
         return {"ok": False, "error": "没有可发送的本地图片/视频"}
 
