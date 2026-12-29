@@ -210,14 +210,14 @@ tg:
   publish:
     retry_max: 3
     retry_delay_minutes: 10
-    max_per_run: 5
-    max_per_day: 40                # 每日自动发布上限（0=不限）
+    max_per_run: 10
+    max_per_day: 100               # 每日自动发布上限（0=不限）
     interval_seconds: 3
     user_fallback: true            # >45MB 视频用 Telethon 账号上传（Bot API 上限 50MB）
     forward_fallback: true         # 转发失败时下载源媒体改走 Bot API（≤45MB）
     fallback_limit_mb: 45
     auto_approve: true             # 采集入库的待审帖自动排期发布（批量搬运）
-    auto_gap_minutes: 20           # 自动排期每条间隔 20 分钟（全天均匀铺量）
+    auto_gap_minutes: 8            # 自动排期每条间隔 8 分钟（约 100 条/天）
     window: ["08:10", "23:00"]     # 服务器发布窗口（本地也生效；空=全天）
   track:
     prefix: ch_main
