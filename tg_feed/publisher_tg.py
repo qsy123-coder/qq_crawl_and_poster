@@ -359,7 +359,16 @@ def publish_post(cfg: dict, store: TgStore, post_id: int, dry_run: bool = False,
         ids = ",".join(str(x) for x in (r.get("msg_ids") or []))
         store.mark_published(p["id"], ids)
         store.log_run("publish", True, f"post={p['id']} msg_ids={ids}")
-        return {"ok": True, "post_id": p["id"], "msg_ids": r.get("msg_ids") or []}
+        resp = {"ok": True, "post_id": p["id"], "msg_ids": r.get("msg_ids") or []}
+        if sender is None:
+            try:
+                from . import discussion
+                dr = discussion.sync_post(cfg, store, p["id"], r.get("msg_ids") or [])
+                if dr and not dr.get("skipped"):
+                    resp["discussion"] = dr
+            except Exception as e:
+                log.warning("讨论群自动评论失败: %s", e)
+        return resp
     attempts = int(p.get("attempts") or 0) + 1
     retry_max = int(pub.get("retry_max", 3))
     delay = max(1, int(pub.get("retry_delay_minutes", 10)))

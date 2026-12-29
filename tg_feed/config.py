@@ -62,6 +62,16 @@ DEFAULTS: dict[str, Any] = {
         "welcome_text": "欢迎来到本频道讨论群。点击下方按钮进入网站。",
         "admin_ids": [],
     },
+    # 关联讨论群自动评论 / 群资料（group 留空时用 channel.discussion_group）
+    "discussion": {
+        "enabled": True,
+        "auto_comment": True,
+        "comment_template": "更多福利/合集 👉 {link}\n频道 @{channel}｜交流群 {group}",
+        "group_title": "",
+        "group_about": "",
+        "pinned_nav_text": "",
+        "delay_seconds": 0,
+    },
     # 本地控制台只读镜像（服务器托管时启用；放 data/tg_secrets.yaml 覆盖）
     "remote": {
         "enabled": False,

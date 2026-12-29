@@ -86,3 +86,9 @@ python -m unittest tests.test_tg_feed -v
 - 本机 `POST /api/tg/control` `{action, params}` → `tg_feed/control.py` 通过 SSH 白名单调用（参数校验 + shlex.quote）；只读镜像下该接口允许，其余写接口仍 403。
 - `/tg` 概览右侧「紧急控制」：立即采集 / 暂停·开启排期 / 立即发下一条 / 每日上限·间隔·窗口保存；来源详情：启用/停用、新增源。
 - `tg_settings.schedule_paused` 为暂停状态；`publish-next` 优先最早 scheduled，其次 pending/approved 按 views DESC、created_ts DESC；绕过发布窗口/每日上限（UI 二次确认）。
+
+
+## 讨论群自动评论（2026-12-29）
+- 发布成功后 `tg_feed/discussion.py` 用 Telethon 账号在关联讨论群（`channel.discussion_group`）给频道帖评论，评论带 `https://soramy.com/?start=ch_main_main_<id>` 归因链接；记录在 `tg_discussion_log`，幂等不重复。
+- 配置 `tg.discussion`：`enabled`、`auto_comment`、`comment_template`（占位符 `{link} {website} {channel} {group} {title}`）、`group_title`、`group_about`、`pinned_nav_text`、`delay_seconds`。
+- 回填评论：`python -m tg_feed.discussion sync --limit 60`；更新群资料/置顶导航：`python -m tg_feed.discussion setup`。

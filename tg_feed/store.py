@@ -78,6 +78,19 @@ CREATE TABLE IF NOT EXISTS tg_settings(
   k TEXT PRIMARY KEY,
   v TEXT
 );
+
+CREATE TABLE IF NOT EXISTS tg_discussion_log(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  post_id INTEGER DEFAULT 0,
+  channel_msg_id INTEGER DEFAULT 0,
+  group_name TEXT DEFAULT '',
+  action TEXT DEFAULT '',
+  status TEXT DEFAULT '',
+  group_msg_id INTEGER DEFAULT 0,
+  detail TEXT DEFAULT '',
+  created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_tg_disc_post ON tg_discussion_log(post_id, action);
 """
 
 POST_FIELDS = {
@@ -363,3 +376,22 @@ class TgStore:
         rows = self.conn.execute(
             "SELECT * FROM tg_runs ORDER BY id DESC LIMIT ?", (int(limit),)).fetchall()
         return [dict(r) for r in rows]
+
+    # ---------- discussion ----------
+    def discussion_done(self, post_id: int, channel_msg_id: int,
+                        action: str = "comment") -> bool:
+        r = self.conn.execute(
+            "SELECT 1 FROM tg_discussion_log WHERE post_id=? AND channel_msg_id=? "
+            "AND action=? AND status='ok' LIMIT 1",
+            (int(post_id), int(channel_msg_id), str(action))).fetchone()
+        return bool(r)
+
+    def log_discussion(self, post_id: int, channel_msg_id: int, group_name: str,
+                       action: str, status: str, group_msg_id: int = 0,
+                       detail: str = "") -> None:
+        self.conn.execute(
+            "INSERT INTO tg_discussion_log(post_id, channel_msg_id, group_name, action, "
+            "status, group_msg_id, detail, created_at) VALUES(?,?,?,?,?,?,?,?)",
+            (int(post_id), int(channel_msg_id), str(group_name), str(action),
+             str(status), int(group_msg_id or 0), str(detail)[:500], now_str()))
+        self.conn.commit()

@@ -834,5 +834,96 @@ class TestControl(TgBase):
         self.assertEqual(tg_cron._pick_next_post(self.store)["id"], p1)
 
 
+class _FakeDiscussionClient:
+    def __init__(self):
+        self.sent = []
+
+    async def get_entity(self, spec):
+        return spec
+
+    async def send_message(self, group, text, comment_to=None, link_preview=True):
+        self.sent.append((group, text, comment_to))
+        return SimpleNamespace(id=900 + len(self.sent))
+
+
+class TestDiscussion(TgBase):
+    def _cfg(self):
+        cfg = dict(self.cfg)
+        cfg["channel"] = dict(cfg["channel"], discussion_group="@sese_talk")
+        return cfg
+
+    def test_comment_text_and_first_msg_id(self):
+        from tg_feed import discussion
+        cfg = self._cfg()
+        pid, _ = self.store.add_post({"source_channel": "@src", "source_msg_id": 11,
+                                      "content_hash": "hd1", "caption": "标题第一行\n正文"})
+        p = self.store.get(pid)
+        txt = discussion.comment_text(cfg, p, "ch_main_main_7")
+        self.assertIn("https://ai.example.com/?start=ch_main_main_7", txt)
+        self.assertIn("@my_channel", txt)
+        self.assertIn("@sese_talk", txt)
+        self.assertEqual(discussion._first_msg_id("45,46"), 45)
+        self.assertEqual(discussion._first_msg_id([0, 77]), 77)
+        self.assertEqual(discussion._first_msg_id(""), 0)
+
+    def test_sync_post_comment_and_dedupe(self):
+        from tg_feed import discussion
+        cfg = self._cfg()
+        pid, _ = self.store.add_post({"source_channel": "@src", "source_msg_id": 12,
+                                      "content_hash": "hd2", "caption": "hello"})
+        fake = _FakeDiscussionClient()
+        r = discussion.sync_post(cfg, self.store, pid, [123], client=fake)
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["group_msg_id"], 901)
+        self.assertEqual(len(fake.sent), 1)
+        group, text, cid = fake.sent[0]
+        self.assertEqual((group, cid), (-1001234567890, 123))
+        self.assertIn("?start=ch_main_main_", text)
+        self.assertTrue(self.store.discussion_done(pid, 123, "comment"))
+        r2 = discussion.sync_post(cfg, self.store, pid, [123], client=fake)
+        self.assertEqual(r2.get("skipped"), "already")
+        self.assertEqual(len(fake.sent), 1)
+
+    def test_sync_recent_backfill(self):
+        from tg_feed import discussion
+        cfg = self._cfg()
+        p1, _ = self.store.add_post({"source_channel": "@src", "source_msg_id": 21,
+                                     "content_hash": "hd21", "caption": "one"})
+        p2, _ = self.store.add_post({"source_channel": "@src", "source_msg_id": 22,
+                                     "content_hash": "hd22", "caption": "two"})
+        self.store.mark_published(p1, "201")
+        self.store.mark_published(p2, "202,203")
+        fake = _FakeDiscussionClient()
+        r = discussion.sync_recent(cfg, self.store, limit=10, client=fake)
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["ok_count"], 2)
+        self.assertEqual([c for _, _, c in fake.sent], [202, 201])
+        r2 = discussion.sync_recent(cfg, self.store, limit=10, client=fake)
+        self.assertEqual(r2.get("skipped"), "none")
+
+    def test_disabled_skips(self):
+        from tg_feed import discussion
+        cfg = self._cfg()
+        cfg["discussion"] = {"enabled": False}
+        pid, _ = self.store.add_post({"source_channel": "@src", "source_msg_id": 31,
+                                      "content_hash": "hd31", "caption": "x"})
+        r = discussion.sync_post(cfg, self.store, pid, [301], client=_FakeDiscussionClient())
+        self.assertEqual(r.get("skipped"), "disabled")
+
+    def test_publish_post_triggers_discussion_sync(self):
+        from unittest.mock import patch
+        cfg = self._cfg()
+        pid, _ = self.store.add_post({"source_channel": "@src", "source_msg_id": 41,
+                                      "content_hash": "hd41", "caption": "publish me"})
+        with patch.object(publisher_tg, "send_post",
+                          return_value={"ok": True, "msg_ids": [501]}), \
+             patch("tg_feed.discussion.sync_post",
+                   return_value={"ok": True, "group_msg_id": 901}) as m:
+            r = publisher_tg.publish_post(cfg, self.store, pid)
+        self.assertTrue(r["ok"])
+        m.assert_called_once()
+        self.assertEqual(m.call_args[0][2:4], (pid, [501]))
+
+
 if __name__ == "__main__":
     unittest.main()

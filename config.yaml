@@ -224,3 +224,17 @@ tg:
     poll_timeout: 25
     welcome_text: "欢迎来到本频道讨论群。点击下方按钮进入网站。"
     admin_ids: []
+  discussion:
+    enabled: true
+    auto_comment: true
+    comment_template: |-
+      更多福利/合集 👉 {link}
+      频道 @{channel}｜交流群 {group}
+    group_title: "二次元涩涩交流群｜3D同人·Cosplay·AI酒馆"
+    group_about: "二次元涩涩分享频道 @sese_channel 的讨论群：3D同人动漫、MMD、Cosplay、美少女图集、galgame CG、AI酒馆福利，更多内容 soramy.com"
+    pinned_nav_text: |-
+      📌 本群是 @sese_channel 的讨论群
+      频道：https://t.me/sese_channel
+      更多福利与合集：https://soramy.com/?start=group_pin
+      每日更新二次元涩涩、3D同人、Cosplay、galgame CG、AI酒馆福利，欢迎在评论区交流～
+    delay_seconds: 4
