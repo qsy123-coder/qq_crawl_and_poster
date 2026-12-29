@@ -102,9 +102,10 @@ def inventory_summary(store, cfg: dict, now: datetime | None = None) -> dict:
                              or accmod.stage_target(cfg, store) or 1)
         if not target_per_day:
             target_per_day = max(1, accmod.target_per_day(cfg))
-        # 多发布目标时账号额度按频道发布次数折算成帖数（每帖发 N 个频道）
+        # 多发布目标时账号额度按频道发布次数折算成帖数（每帖发 N 个频道）；
+        # 控制台自定义了每日条数时以自定义值为准
         tn = tmod.active_target_count(cfg, store)
-        if tn > 1:
+        if tn > 1 and ramp.daily_posts_override(store) <= 0:
             from . import config as cfgmod
             cap_posts = sum(max(0, int(a["max_per_day"]) // tn)
                             for a in cfgmod.accounts(cfg) if a.get("enabled"))
@@ -181,14 +182,20 @@ class Planner:
         # 每频道计一次额度：一条排期帖会发到 N 个频道（主频道 + 启用的新建频道），
         # 单号每日可发帖数 = max_per_day // N
         self.target_n = tmod.active_target_count(cfg, store)
-        caps = sum(max(0, int(a["max_per_day"]) // self.target_n) for a in self.accs)
         from . import ramp
+        self.daily_override = int(ramp.daily_posts_override(store) or 0)
+        caps = sum(max(0, int(a["max_per_day"]) // self.target_n) for a in self.accs)
         want = int(ramp.effective_target(store, cfg) or pub.get("daily_target") or 0)
-        self.caps = caps
-        self.day_target = min(want, caps) if want else caps
-        if want and caps < want:
-            log.warning("每日目标 %s 条 > 账号额度折算后合计 %s 条（%s 个发布目标），按 %s 条执行",
-                        want, caps, self.target_n, caps)
+        if self.daily_override > 0:
+            # 控制台「每日发布数量」：直接作为帖数目标，按账号均分（不受单号上限限制）
+            self.caps = self.daily_override
+            self.day_target = self.daily_override
+        else:
+            self.caps = caps
+            self.day_target = min(want, caps) if want else caps
+            if want and caps < want:
+                log.warning("每日目标 %s 条 > 账号额度折算后合计 %s 条（%s 个发布目标），按 %s 条执行",
+                            want, caps, self.target_n, caps)
         # 频道扩展的已排/发布中/已发布时间：主频道排期必须避开同账号间隔，
         # 否则会像 12-23 #302 那样：扩展 12:31 发过，主频道 13:50 排进去后
         # 账号间隔未到，所有号都被堵住导致帖子超时未发。
@@ -311,7 +318,8 @@ class Planner:
         last_seen = self._last_seen_map()
         from . import accounts as accmod
         day_target = target if target is not None else (sum(usage.values()) + n)
-        quotas = accmod.split_quotas(self.cfg, day_target, day, target_n=self.target_n)
+        quotas = accmod.split_quotas(self.cfg, day_target, day, target_n=self.target_n,
+                                     ignore_caps=self.daily_override > 0)
         if not quotas:
             quotas = {a["uin"]: a["max_per_day"] for a in self.accs}
 
@@ -508,7 +516,8 @@ class Planner:
 
         from . import accounts as accmod
         day_target = target if target is not None else self.day_target
-        quotas = accmod.split_quotas(self.cfg, day_target, ds, target_n=self.target_n)
+        quotas = accmod.split_quotas(self.cfg, day_target, ds, target_n=self.target_n,
+                                     ignore_caps=self.daily_override > 0)
         if not quotas:
             quotas = {a["uin"]: a["max_per_day"] for a in self.accs}
 

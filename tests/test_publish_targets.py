@@ -7,6 +7,7 @@ from pathlib import Path
 
 from qq_feed import accounts as accmod
 from qq_feed import config as cfgmod
+from qq_feed import ramp
 from qq_feed import targets as tmod
 from qq_feed import web as webmod
 from qq_feed.planner import Planner
@@ -92,6 +93,24 @@ class PublishTargetsTest(unittest.TestCase):
         self.db.set_scheduled(lid, "2026-12-30 21:00:00", "2175075194")
         rows2 = tmod.ensure_targets_for_publish(self.cfg, self.db, lid)
         self.assertEqual(len(rows2), 2)
+
+
+    def test_daily_posts_override(self):
+        tmod.upsert_created_target(self.db, "pdTEST6", "gid6", "测试频道6",
+                                   "https://pd.qq.com/g/pdTEST6", "2175075194", True)
+        # 自动：2 频道 + 每号 max_per_day=4 -> 每号 2 帖，共 6 帖
+        self.assertEqual(Planner(self.db, self.cfg).day_target, 6)
+        self.assertEqual(sum(accmod.day_quotas(self.cfg, self.db).values()), 6)
+        # 自定义 12 帖：均分 4/4/4，不受单号上限限制
+        self.db.set_setting(ramp.DAILY_POSTS_KEY, "12")
+        self.assertEqual(ramp.effective_target(self.db, self.cfg), 12)
+        self.assertEqual(Planner(self.db, self.cfg).day_target, 12)
+        q = accmod.day_quotas(self.cfg, self.db)
+        self.assertEqual(sum(q.values()), 12)
+        self.assertTrue(all(v == 4 for v in q.values()))
+        # 恢复自动
+        self.db.set_setting(ramp.DAILY_POSTS_KEY, "")
+        self.assertEqual(Planner(self.db, self.cfg).day_target, 6)
 
     def test_partial_failure_retry_only_failed_target(self):
         tmod.upsert_created_target(self.db, "pdTEST4", "gid4", "测试频道4",

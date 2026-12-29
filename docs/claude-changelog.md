@@ -1233,3 +1233,13 @@
   - 两目标间隔 11 秒（18:45:54 → 18:46:05 开始第二个），未重复发主频道；日志见 18:45:33–18:46:18 `qq_feed.publisher` 两轮编辑器/上传/发表记录。
   - 外部核验：浏览器上下文 FeedClient 抓 `pd47398793` 帖子广场返回 `B_7a8f336b36cd09001441152190095466160X60｜ootd｜2026-12-29 18:46:18`；主频道 feed 列表因广场排序未在首页列出，但 PublishFeed 接口回执与 feed id/频道 id 已确认。
 - **收尾**：已恢复 config.yaml `max_per_day: 4` 并重启；217 今日已发 3（额度 2，今日不再排发），目标面板仍为两个启用频道。
+
+### 11.10.62 控制台直接修改每日发布数量 + 主频道补来源（2026-12-29）
+
+- **主频道来源**：`Cosplay美少女鉴赏频道 pd78757535` 之前只是 target 未在 sources.json，现加入来源 `qq_pd78757535`（enabled=true、不自动拉取），面板两个频道均显示 `来源✓`。
+- **控制台改数量**：左侧栏新增「每日发布数量」面板（位于「发布频道」下面）：
+  - 显示当前「自动/自定义：每天 N 帖（每个启用频道各 N 条）」及「每条帖子同时发到 N 个启用频道，共 N×频道数 次频道发布/天；保存后点『一键排期』按新数量重铺」。
+  - 输入 1–500 保存调用 `POST /api/publish/daily_posts {posts:N}`，写 settings `publish_daily_posts`；「恢复自动」清空该设置回到档位/账号上限自动计算；回车可直接保存。
+  - 新增 `ramp.daily_posts_override/DAILY_POSTS_KEY`，`ramp.effective_target` 优先返回自定义值；`accounts.split_quotas/day_quotas` 支持 `ignore_caps`（自定义时按启用账号均分目标帖数，不受单号 `max_per_day` 限制）；`Planner.__init__/_place/_reflow_today` 与 `inventory_summary` 使用自定义目标；`/api/state` 新增 `daily_posts`、`daily_posts_override`。
+- **验证**：单测新增 `test_daily_posts_override`（自动 6 → 自定义 12 均分 4/4/4 → 恢复自动 6）；全量单测通过。Playwright 实测面板输入 6→12 摘要与提示实时变化（24 次频道发布/天），点「恢复自动」回到 6 帖/天，无 JS 报错；当前 settings 已恢复为自动（override 空）。
+- **备份**：`qq_feed/{ramp,accounts,planner,web}.py.bak_dailyposts`、`qq_feed/static/{app.js,index.html,style.css}.bak_dailyposts`。

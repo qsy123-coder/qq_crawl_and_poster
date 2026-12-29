@@ -1652,6 +1652,11 @@ class App:
                 log.exception("读取发布目标概况失败")
                 tg_info = {"targets": [], "main": tmod.main_target(self.cfg),
                            "extra": [], "target_count": 1}
+            try:
+                inv_info = inventory_summary(db, self.cfg)
+            except Exception:
+                inv_info = {}
+            daily_ov = ramp.daily_posts_override(db)
             return {
                 "ok": True,
                 "paused": self.paused,
@@ -1670,7 +1675,9 @@ class App:
                 "configured_capacity_per_day": accmod.capacity(self.cfg),
                 "daily_target": (ramp_sum.get("effective_target")
                                  or accmod.target_per_day(self.cfg)),
-                "inventory": inventory_summary(db, self.cfg),
+                "daily_posts": int(inv_info.get("target_per_day") or 0),
+                "daily_posts_override": int(daily_ov),
+                "inventory": inv_info,
                 "ramp": ramp_sum,
                 "risk_paused_until": ramp_sum.get("paused_until", 0),
                 "today_op_day": today,
@@ -1965,6 +1972,33 @@ class Handler(BaseHTTPRequestHandler):
                 return self._err(404, "目标频道不存在")
             return self._send(200, {"ok": True, "target": row,
                                     "target_count": cnt})
+        if path == "/api/publish/daily_posts":
+            raw = body.get("posts")
+            auto = bool(body.get("auto")) or raw in (None, "")
+            db = self.app.db()
+            try:
+                if auto:
+                    db.set_setting(ramp.DAILY_POSTS_KEY, "")
+                else:
+                    try:
+                        n = int(raw)
+                    except (TypeError, ValueError):
+                        return self._err(400, "每日发布条数必须是数字")
+                    if n < 1 or n > 500:
+                        return self._err(400, "每日发布条数范围 1–500")
+                    db.set_setting(ramp.DAILY_POSTS_KEY, str(n))
+                pl = Planner(db, self.app.cfg)
+                inv = inventory_summary(db, self.app.cfg)
+                quotas = accmod.day_quotas(self.app.cfg, db, accmod.today(self.app.cfg))
+                return self._send(200, {
+                    "ok": True,
+                    "daily_posts": pl.day_target,
+                    "daily_posts_override": int(ramp.daily_posts_override(db)),
+                    "quotas": quotas,
+                    "inventory": inv,
+                })
+            finally:
+                db.close()
         if path == "/api/publish/inventory":
             db = self.app.db()
             try:

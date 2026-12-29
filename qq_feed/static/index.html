@@ -155,6 +155,20 @@
       <div id="targets-list" class="targets-list"></div>
     </div>
 
+    <div id="daily-panel" class="targets-panel daily-panel">
+      <div class="targets-panel-head">
+        <span class="targets-panel-title">每日发布数量</span>
+        <span id="daily-summary" class="targets-summary">读取中…</span>
+      </div>
+      <div class="daily-edit">
+        <input id="daily-posts" class="input num daily-num" type="number" min="1" max="500" step="1" placeholder="条/天" title="每天发多少条帖子（每条同时发到所有启用频道）">
+        <span class="daily-unit">帖/天</span>
+        <button id="daily-save" class="btn primary small" type="button">保存</button>
+        <button id="daily-auto" class="btn ghost small" type="button" title="取消自定义，恢复按发帖档位和账号额度自动计算">恢复自动</button>
+      </div>
+      <div id="daily-hint" class="guild-target-empty"></div>
+    </div>
+
     <div id="list" class="list"></div>
     <div id="list-more" class="list-more hidden"></div>
 

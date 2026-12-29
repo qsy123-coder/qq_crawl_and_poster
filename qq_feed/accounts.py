@@ -83,20 +83,23 @@ def stage_target(cfg: dict, store=None, target: int | None = None) -> int:
 
 
 def split_quotas(cfg: dict, target: int, day: str | None = None,
-                 target_n: int = 1) -> dict[str, int]:
+                 target_n: int = 1, ignore_caps: bool = False) -> dict[str, int]:
     """按发帖档位日目标把额度平铺到启用账号。
 
     尽量均分（任意两号差额 <= 1），余数账号按运营日轮换；单号不超过配置上限 max_per_day。
     多发布目标时按「每频道计一次额度」：单号每日可发帖数 = max_per_day // target_n
     （一条帖会同时发到 target_n 个频道）。
-    例如 4 个账号、上限 4：目标 8 -> 2/2/2/2，10 -> 3/3/2/2（轮换），12 -> 3/3/3/3，
-    14 -> 4/4/3/3（轮换），16 -> 4/4/4/4。
+    ignore_caps=True 时（控制台自定义每日发布条数）不受单号 max_per_day 限制。
     """
     accs = [a for a in cfgmod.accounts(cfg) if a.get("enabled")]
     if not accs:
         return {}
     tn = max(1, int(target_n or 1))
-    caps = {a["uin"]: max(0, int(a["max_per_day"]) // tn) for a in accs}
+    if ignore_caps:
+        lim = max(1, int(target or 1))
+        caps = {a["uin"]: lim for a in accs}
+    else:
+        caps = {a["uin"]: max(0, int(a["max_per_day"]) // tn) for a in accs}
     try:
         t = max(0, min(int(target or 0), sum(caps.values())))
     except (TypeError, ValueError):
@@ -127,16 +130,26 @@ def split_quotas(cfg: dict, target: int, day: str | None = None,
 
 def day_quotas(cfg: dict, store=None, day: str | None = None,
                target: int | None = None) -> dict[str, int]:
-    """当天各账号的有效额度（按发帖档位变化；多目标按频道次数折算成帖数）。"""
+    """当天各账号的有效额度（按发帖档位变化；多目标按频道次数折算成帖数）。
+
+    控制台设置了「每日发布条数」时优先按自定义数量在启用账号间均分（不受单号上限限制）。
+    """
     day = day or today(cfg)
     tn = 1
+    ov = 0
     if store is not None:
         try:
             from . import targets as tmod
             tn = tmod.active_target_count(cfg, store)
         except Exception:
             tn = 1
-    return split_quotas(cfg, stage_target(cfg, store, target), day, target_n=tn)
+        try:
+            from . import ramp as rampmod
+            ov = rampmod.daily_posts_override(store)
+        except Exception:
+            ov = 0
+    return split_quotas(cfg, stage_target(cfg, store, target), day,
+                        target_n=tn, ignore_caps=bool(ov))
 
 
 def pick_for_day(cfg: dict, store, day: str, target: int | None = None) -> str | None:

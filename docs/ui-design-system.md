@@ -249,6 +249,7 @@
 | `.guild-targets-wrap` / `.guild-targets-head` / `.guild-targets` / `.guild-target-row` / `.guild-target-empty` / `.guild-msg-sub` | 创建频道弹窗里的发布频道列表（所有频道平等展示、启停按钮） |
 | `.target-list` / `.target-row` / `.tr-name` / `.tr-gn` / `.tr-status`（`.published` `.failed` `.skipped`） / `.tr-err` | 帖子详情里的多目标发布状态 |
 | `.targets-panel` / `.targets-panel-head` / `.targets-panel-title` / `.targets-summary` / `.targets-list` / `.target-empty` / `.tp-tag`（`.ok` `.warn`） / `.tp-toggle` | 发布台侧栏「发布频道」面板（全部发布频道平等展示、来源接入标记、启停开关、当前每帖发布频道数） |
+| `.daily-panel` / `.daily-edit` / `.daily-num` / `.daily-unit` | 发布台侧栏「每日发布数量」面板（输入每天帖数、保存、恢复自动） |
 
 ### 5.9 群/账号头像
 

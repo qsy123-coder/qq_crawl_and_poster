@@ -346,6 +346,7 @@ async function loadState() {
     }
 
     renderTargetsPanel(s.publish_targets || {});
+    renderDailyPanel(s);
 
     const badge = (badAccs.length ? `⚠ ${badAccs.length} 个账号掉线 · ` : '')
       + (overdue.length ? `⚠ ${overdue.length} 条超时未发 · ` : '');
@@ -1773,6 +1774,34 @@ function renderTargetsPanel(info) {
   });
 }
 
+/* ---------------- 每日发布数量面板 ---------------- */
+function renderDailyPanel(s) {
+  const inp = $('#daily-posts');
+  const sum = $('#daily-summary');
+  const hint = $('#daily-hint');
+  if (!inp || !sum) return;
+  const n = +(s.daily_posts || 0);
+  const ov = +(s.daily_posts_override || 0);
+  const N = +(((s.publish_targets || {}).target_count) || 1);
+  if (document.activeElement !== inp) inp.value = n || '';
+  sum.textContent = `${ov ? '自定义' : '自动'}：每天 ${n} 帖（每个启用频道各 ${n} 条）`;
+  if (hint) hint.textContent = `每条帖子同时发到 ${N} 个启用频道，共 ${n * N} 次频道发布/天；保存后点「一键排期」按新数量重铺`;
+}
+
+async function saveDailyPosts(auto) {
+  const inp = $('#daily-posts');
+  const body = auto ? { auto: true } : { posts: parseInt((inp && inp.value) || '', 10) };
+  if (!auto && (!Number.isFinite(body.posts) || body.posts < 1 || body.posts > 500)) {
+    return toast('每日发布条数范围 1–500', true);
+  }
+  try {
+    const r = await api('/api/publish/daily_posts', { method: 'POST', body: JSON.stringify(body) });
+    toast(auto ? `已恢复自动：每天 ${r.daily_posts} 帖`
+      : `已保存：每天 ${r.daily_posts} 帖（每个启用频道各 ${r.daily_posts} 条）`);
+    await loadState();
+  } catch (e) { toast('保存失败：' + e.message, true); }
+}
+
 /* ---------------- 创建 QQ 频道 ---------------- */
 function qqTextWeight(s) {
   let n = 0;
@@ -2542,6 +2571,11 @@ function bindTop() {
   $('#btn-sources').onclick = openSources;
   $('#btn-plan-all').onclick = planAll;
   $('#btn-requeue').onclick = requeueOverdue;
+  if ($('#daily-save')) $('#daily-save').onclick = () => saveDailyPosts(false);
+  if ($('#daily-auto')) $('#daily-auto').onclick = () => saveDailyPosts(true);
+  if ($('#daily-posts')) $('#daily-posts').onkeydown = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); saveDailyPosts(false); }
+  };
   $('#inv-save').onclick = saveInventory;
   $('#sources-close').onclick = closeSources;
   $('#sources-modal').onclick = (e) => { if (e.target.id === 'sources-modal') closeSources(); };

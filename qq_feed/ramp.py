@@ -27,6 +27,7 @@ DEFAULTS = {
 }
 STATE_KEY = "publish_ramp"
 PAUSE_KEY = "publish_pause_until"
+DAILY_POSTS_KEY = "publish_daily_posts"   # 控制台「每日发布数量」自定义覆盖（1..500）；空=按档位/账号额度自动
 DEDUPE_SECONDS = 600
 HISTORY_MAX = 50
 
@@ -96,8 +97,22 @@ def save_state(store, st: dict) -> None:
     store.set_setting(STATE_KEY, json.dumps(st, ensure_ascii=False))
 
 
+def daily_posts_override(store) -> int:
+    """控制台手动设置的「每日发布条数」（0=未设置，走档位/账号额度自动）。"""
+    if store is None:
+        return 0
+    try:
+        v = int(str(store.get_setting(DAILY_POSTS_KEY, "") or "0").strip() or 0)
+    except (TypeError, ValueError):
+        return 0
+    return v if 1 <= v <= 500 else 0
+
+
 def effective_target(store, cfg: dict) -> int:
-    """Planner 使用的有效日目标：爬坡启用时取当前档位目标。"""
+    """Planner 使用的有效日目标：优先控制台自定义条数，其次爬坡档位。"""
+    ov = daily_posts_override(store)
+    if ov > 0:
+        return ov
     pub = cfg.get("publish") or {}
     base = int(pub.get("daily_target") or 0)
     rcfg = ramp_cfg(cfg)
