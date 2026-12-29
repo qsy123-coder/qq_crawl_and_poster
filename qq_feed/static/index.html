@@ -30,6 +30,7 @@
     </span>
     <span class="status-pill" id="queue-pill">队列 <b id="c-queue">0</b></span>
     <button type="button" class="status-pill clickable" id="btn-notices" title="提醒与运行状态（点击打开右侧抽屉）">提醒 <b id="notice-badge">0</b></button>
+    <button type="button" class="status-pill clickable" id="btn-publish-settings" title="发布频道与每日发布数量（点击打开右侧抽屉）">发布设置 <b id="nav-publish-summary">-</b></button>
     <span class="status-pill account-summary" id="login-pill">
       <span id="login-avatars" class="avatar-stack"></span>
       <span id="login-badge">账号状态未知</span>
@@ -93,6 +94,38 @@
   </div>
 </div>
 
+<div id="settings-drawer" class="side-drawer hidden" role="dialog" aria-modal="true" aria-labelledby="settings-drawer-title">
+  <div class="side-drawer-panel">
+    <div class="side-drawer-head">
+      <h2 id="settings-drawer-title">发布频道与每日发布数量</h2>
+      <button type="button" class="icon-btn" id="settings-drawer-close" title="关闭">×</button>
+    </div>
+    <div class="side-drawer-body">
+      <div id="targets-panel" class="targets-panel">
+        <div class="targets-panel-head">
+          <span class="targets-panel-title">发布频道</span>
+          <span id="targets-summary" class="targets-summary">读取中…</span>
+        </div>
+        <div id="targets-list" class="targets-list"></div>
+      </div>
+
+      <div id="daily-panel" class="targets-panel daily-panel">
+        <div class="targets-panel-head">
+          <span class="targets-panel-title">每日发布数量</span>
+          <span id="daily-summary" class="targets-summary">读取中…</span>
+        </div>
+        <div class="daily-edit">
+          <input id="daily-posts" class="input num daily-num" type="number" min="1" max="500" step="1" placeholder="条/天" title="每天发多少条帖子（每条同时发到所有启用频道）">
+          <span class="daily-unit">帖/天</span>
+          <button id="daily-save" class="btn primary small" type="button">保存</button>
+          <button id="daily-auto" class="btn ghost small" type="button" title="取消自定义，恢复按发帖档位和账号额度自动计算">恢复自动</button>
+        </div>
+        <div id="daily-hint" class="guild-target-empty"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <main class="layout">
   <aside class="sidebar">
     <div class="sidebar-head">
@@ -145,28 +178,6 @@
         <span>列表有更新</span>
         <button id="btn-refresh" class="btn small primary">刷新</button>
       </div>
-    </div>
-
-    <div id="targets-panel" class="targets-panel">
-      <div class="targets-panel-head">
-        <span class="targets-panel-title">发布频道</span>
-        <span id="targets-summary" class="targets-summary">读取中…</span>
-      </div>
-      <div id="targets-list" class="targets-list"></div>
-    </div>
-
-    <div id="daily-panel" class="targets-panel daily-panel">
-      <div class="targets-panel-head">
-        <span class="targets-panel-title">每日发布数量</span>
-        <span id="daily-summary" class="targets-summary">读取中…</span>
-      </div>
-      <div class="daily-edit">
-        <input id="daily-posts" class="input num daily-num" type="number" min="1" max="500" step="1" placeholder="条/天" title="每天发多少条帖子（每条同时发到所有启用频道）">
-        <span class="daily-unit">帖/天</span>
-        <button id="daily-save" class="btn primary small" type="button">保存</button>
-        <button id="daily-auto" class="btn ghost small" type="button" title="取消自定义，恢复按发帖档位和账号额度自动计算">恢复自动</button>
-      </div>
-      <div id="daily-hint" class="guild-target-empty"></div>
     </div>
 
     <div id="list" class="list"></div>

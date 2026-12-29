@@ -1243,3 +1243,13 @@
   - 新增 `ramp.daily_posts_override/DAILY_POSTS_KEY`，`ramp.effective_target` 优先返回自定义值；`accounts.split_quotas/day_quotas` 支持 `ignore_caps`（自定义时按启用账号均分目标帖数，不受单号 `max_per_day` 限制）；`Planner.__init__/_place/_reflow_today` 与 `inventory_summary` 使用自定义目标；`/api/state` 新增 `daily_posts`、`daily_posts_override`。
 - **验证**：单测新增 `test_daily_posts_override`（自动 6 → 自定义 12 均分 4/4/4 → 恢复自动 6）；全量单测通过。Playwright 实测面板输入 6→12 摘要与提示实时变化（24 次频道发布/天），点「恢复自动」回到 6 帖/天，无 JS 报错；当前 settings 已恢复为自动（override 空）。
 - **备份**：`qq_feed/{ramp,accounts,planner,web}.py.bak_dailyposts`、`qq_feed/static/{app.js,index.html,style.css}.bak_dailyposts`。
+
+### 11.10.63 发布频道与每日发布数量移入顶栏「发布设置」抽屉（2026-12-29）
+
+- **需求**：把左侧栏的「发布频道」「每日发布数量」移到导航栏，做成右侧抽屉。
+- **实现**：
+  - `index.html`：顶部状态栏新增 `#btn-publish-settings`「发布设置」药丸（摘要 `#nav-publish-summary` 显示 `N 频道 · M 帖/天`）；`#targets-panel`、`#daily-panel` 从侧栏移入新的 `#settings-drawer` 右侧抽屉（复用 `.side-drawer` 结构，标题「发布频道与每日发布数量」）。
+  - `app.js`：`initSideDrawer` 改为通用 `bindSideDrawer`，同时绑定提醒抽屉与发布设置抽屉（按钮打开、×/遮罩/Esc 关闭）；`loadState` 更新顶栏摘要；原有渲染/保存/启停逻辑沿用原 ID 不变。
+  - `style.css`：抽屉内 `.targets-panel` 去外边距、列表不限高；UI 规范同步更新。
+- **验证**：Playwright 实测侧栏不再显示两块面板；顶栏「发布设置」显示 `2 频道 · 12 帖/天`（当前库内自定义 12 帖/天），点击右侧滑出抽屉显示发布频道 2 行 + 每日发布数量面板，× / Esc 关闭正常，无 JS 报错。
+- **备份**：`qq_feed/static/{index.html,app.js,style.css}.bak_settingsdrawer`、`docs/ui-design-system.md` 直接更新。

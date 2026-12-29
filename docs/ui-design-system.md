@@ -243,13 +243,13 @@
 | `.lightbox` | 图片/视频大图预览 |
 | `.empty-state`（`.compact` `.mini`） | 空状态；`.empty-mark` 为 blob 装饰 |
 | `.banner`（`.err` `.warn`） / `.overdue-alert` | 提示条；发布台/频道扩展/合并记录均收进右侧抽屉，不在页面正文显示 |
-| `.side-drawer` + `.side-drawer-panel` / `.side-drawer-head` / `.side-drawer-body` | 右侧提醒抽屉（固定定位、半透明遮罩、贴右滑出；顶部「提醒」药丸/按钮打开，关闭按钮/遮罩/Esc 关闭） |
+| `.side-drawer` + `.side-drawer-panel` / `.side-drawer-head` / `.side-drawer-body` | 右侧抽屉（固定定位、半透明遮罩、贴右滑出；顶栏「提醒」「发布设置」药丸按钮分别打开 `#side-drawer` / `#settings-drawer`，关闭按钮/遮罩/Esc 关闭） |
 | `.status-pill.has-alert` / `.notice-count` | 顶栏「提醒」入口的高亮与数量徽标 |
 | `.guild-form` / `.guild-type-row` / `.guild-radio` / `.guild-desc` / `.guild-msg` | 发布台「创建 QQ 频道」弹窗表单（复用 `.modal-card.wide` / `.field` / `.form-row`） |
 | `.guild-targets-wrap` / `.guild-targets-head` / `.guild-targets` / `.guild-target-row` / `.guild-target-empty` / `.guild-msg-sub` | 创建频道弹窗里的发布频道列表（所有频道平等展示、启停按钮） |
 | `.target-list` / `.target-row` / `.tr-name` / `.tr-gn` / `.tr-status`（`.published` `.failed` `.skipped`） / `.tr-err` | 帖子详情里的多目标发布状态 |
-| `.targets-panel` / `.targets-panel-head` / `.targets-panel-title` / `.targets-summary` / `.targets-list` / `.target-empty` / `.tp-tag`（`.ok` `.warn`） / `.tp-toggle` | 发布台侧栏「发布频道」面板（全部发布频道平等展示、来源接入标记、启停开关、当前每帖发布频道数） |
-| `.daily-panel` / `.daily-edit` / `.daily-num` / `.daily-unit` | 发布台侧栏「每日发布数量」面板（输入每天帖数、保存、恢复自动） |
+| `.targets-panel` / `.targets-panel-head` / `.targets-panel-title` / `.targets-summary` / `.targets-list` / `.target-empty` / `.tp-tag`（`.ok` `.warn`） / `.tp-toggle` | 发布设置抽屉「发布频道」面板（全部发布频道平等展示、来源接入标记、启停开关、当前每帖发布频道数） |
+| `.daily-panel` / `.daily-edit` / `.daily-num` / `.daily-unit` | 发布设置抽屉「每日发布数量」面板（输入每天帖数、保存、恢复自动） |
 
 ### 5.9 群/账号头像
 

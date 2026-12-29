@@ -101,20 +101,24 @@ function loadUI() {
   catch (e) { return {}; }
 }
 
-/* 右侧提醒抽屉：顶部「提醒」按钮打开，关闭按钮/遮罩/Esc 关闭 */
-function initSideDrawer() {
-  const d = $('#side-drawer');
-  const btn = $('#btn-notices');
+/* 右侧抽屉：顶部导航按钮打开，关闭按钮/遮罩/Esc 关闭 */
+function bindSideDrawer(drawerSel, btnSel, closeSel) {
+  const d = $(drawerSel);
   if (!d) return;
   const open = () => d.classList.remove('hidden');
   const close = () => d.classList.add('hidden');
+  const btn = $(btnSel);
   if (btn) btn.onclick = open;
-  const cl = $('#side-drawer-close');
+  const cl = $(closeSel);
   if (cl) cl.onclick = close;
   d.addEventListener('click', (e) => { if (e.target === d) close(); });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !d.classList.contains('hidden')) close();
   });
+}
+function initSideDrawer() {
+  bindSideDrawer('#side-drawer', '#btn-notices', '#side-drawer-close');
+  bindSideDrawer('#settings-drawer', '#btn-publish-settings', '#settings-drawer-close');
 }
 
 /* ---------------- 状态 ---------------- */
@@ -347,6 +351,12 @@ async function loadState() {
 
     renderTargetsPanel(s.publish_targets || {});
     renderDailyPanel(s);
+    const navPs = $('#nav-publish-summary');
+    if (navPs) {
+      const nCh = ((s.publish_targets || {}).targets || []).length;
+      const nP = +(s.daily_posts || 0);
+      navPs.textContent = `${nCh} 频道 · ${nP} 帖/天`;
+    }
 
     const badge = (badAccs.length ? `⚠ ${badAccs.length} 个账号掉线 · ` : '')
       + (overdue.length ? `⚠ ${overdue.length} 条超时未发 · ` : '');
