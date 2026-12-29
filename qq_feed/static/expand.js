@@ -30,6 +30,23 @@
   }
   const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  /* 右侧提醒抽屉：顶部「提醒」按钮打开，关闭按钮/遮罩/Esc 关闭 */
+  function initSideDrawer() {
+    const d = $("#exp-side-drawer");
+    const btn = $("#exp-btn-notices");
+    if (!d) return;
+    const open = () => d.classList.remove("hidden");
+    const close = () => d.classList.add("hidden");
+    if (btn) btn.onclick = open;
+    const pill = $("#exp-overdue-pill");
+    if (pill) pill.onclick = open;
+    const cl = $("#exp-side-drawer-close");
+    if (cl) cl.onclick = close;
+    d.addEventListener("click", (e) => { if (e.target === d) close(); });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !d.classList.contains("hidden")) close();
+    });
+  }
   const fmtTime = s => s ? String(s).slice(5, 16) : "-";
   const appendTrafficPreview = (text, extra) => {
     let base = String(text || "").replace(/\s+$/, "");
@@ -278,6 +295,7 @@
       pillLogin2.title = ovAccs.map(a => `${a.name}(${a.uin}) ${a.login_ok === false ? "掉线" : (a.paused ? "暂停" : (a.proxy_ok === false ? "代理异常" : "可用"))}${a.auth_hours_left ? " 票据剩" + a.auth_hours_left + "h" : ""}`).join(" / ");
     }
     const expBanner = $("#exp-banner");
+    let hasBanner = false;
     if (expBanner) {
       let bt = "", be = false, bw = false;
       const namesOf = arr => arr.map(a => `${a.name}(${a.uin})`).join("、");
@@ -321,6 +339,7 @@
         be = true;
       }
       if (bt) {
+        hasBanner = true;
         expBanner.innerHTML = `<span>${esc(bt)}</span>`;
         expBanner.className = "banner" + (be ? " err" : (bw ? " warn" : ""));
       } else {
@@ -400,6 +419,11 @@
     }
     document.title = (odN ? `⚠ ${odN} 条未发预警 · ` : "")
       + (badLogin.length ? `⚠ ${badLogin.length} 个账号掉线 · ` : "") + "频道扩展 · QQ频道发布台";
+    const noticeN = odN + (hasBanner ? 1 : 0);
+    const ncnt = $("#exp-notice-count");
+    if (ncnt) ncnt.textContent = noticeN;
+    const nbtn = $("#exp-btn-notices");
+    if (nbtn) nbtn.classList.toggle("has-alert", noticeN > 0);
     firstOverdueState = false;
 
     const sl = $("#statusLine");
@@ -1796,5 +1820,6 @@
   });
   renderAcctSwitch(true);
   initResizer();
+  initSideDrawer();
   refresh().then(() => { timer = setInterval(refresh, 5000); });
 })();

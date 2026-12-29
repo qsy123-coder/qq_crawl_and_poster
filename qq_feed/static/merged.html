@@ -25,6 +25,7 @@
   </nav>
   <div class="topbar-actions">
     <span id="napcatStatus" class="topbar-note">读取状态…</span>
+    <button type="button" class="btn ghost small" id="merged-btn-notices" title="提醒（点击打开右侧抽屉）">提醒 <b id="merged-notice-count" class="notice-count">0</b></button>
     <button class="btn ghost small" id="btnStart" title="启动便携 QQ">启动</button>
     <button class="btn primary small" id="btnQrLogin" title="启动便携 QQ 并显示二维码，手机 QQ 扫码登录">扫码登录</button>
     <button class="btn ghost small" id="btnStop">停止</button>
@@ -38,7 +39,6 @@
 </header>
 
 <main class="page-main wide">
-  <div id="mergedOverdueAlert" class="overdue-alert hidden"></div>
   <div class="merged-grid">
     <section class="stack">
       <div class="panel">
@@ -164,6 +164,19 @@
     <p class="note">登录成功后会自动检测并关闭窗口；二维码约 2 分钟过期，可点「刷新二维码」。</p>
   </div>
 </div>
+<div id="merged-side-drawer" class="side-drawer hidden" role="dialog" aria-modal="true" aria-labelledby="merged-side-drawer-title">
+  <div class="side-drawer-panel">
+    <div class="side-drawer-head">
+      <h2 id="merged-side-drawer-title">提醒</h2>
+      <button type="button" class="icon-btn" id="merged-side-drawer-close" title="关闭">×</button>
+    </div>
+    <div class="side-drawer-body">
+      <div id="mergedOverdueAlert" class="overdue-alert hidden"></div>
+      <p id="mergedNoNotice" class="hint">暂无提醒</p>
+    </div>
+  </div>
+</div>
+
 <div class="m-modal" id="modal"><div class="m-panel" id="panel"></div></div>
 <div class="m-busy" id="busy">
   <div class="m-busy-box">

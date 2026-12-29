@@ -1150,3 +1150,14 @@
   - 折叠状态存 `localStorage['qqfeed.fold']`（`{banner: sig, overdue: sig}`），按签名匹配：同样内容刷新后保持收起；内容变化（如新增超时帖、掉线账号变化）自动重新展开。
 - **验证**：Playwright 实测超时提醒 385px → 收起 43px，刷新后保持收起，点「展开」恢复；无 JS 报错；`grep "<style\|style="` 无输出。
 - **备份**：`qq_feed/static/app.js.bak_fold`、`qq_feed/static/style.css.bak_fold`、`docs/ui-design-system.md.bak_fold`。
+
+### 11.10.54 顶部提醒/概况改为顶栏「提醒」按钮 + 右侧抽屉（2026-12-29）
+
+- **需求**：页面正文不显示警告、爬坡档位、发布台库存、扩展发布概况、合并记录超时提醒；全部收到导航栏「提醒」按钮，点击后右侧抽屉滑出查看。
+- **实现**：
+  - 新增通用右侧抽屉样式 `.side-drawer` / `.side-drawer-panel` / `.side-drawer-head` / `.side-drawer-body`（`style.css` 第 5 节），遮罩点击 / 关闭按钮 / Esc 关闭；`.status-pill.has-alert` + `.notice-count` 显示提醒数量。
+  - 发布台 `/`：顶栏状态区新增「提醒 N」药丸 `#btn-notices`；`#banner`、`#overdue-alert`、`#ramp-card`、`#inventory-card` 移入 `#side-drawer` 抽屉，移除页面内 `#top-zone` 与纵向拖动条；恢复 4 个块原有完整渲染（不再折叠）。
+  - 频道扩展 `/expand`：顶栏新增「提醒 N」`#exp-btn-notices`（原「预警」药丸也可打开）；`#exp-banner`、`#exp-overdue-alert`、`#exp-overview-card` 移入 `#exp-side-drawer`。
+  - 合并记录 `/merged`：顶栏新增「提醒」`#merged-btn-notices`；`#mergedOverdueAlert` 移入 `#merged-side-drawer`（无超时时显示「暂无提醒」）。
+- **验证**：Playwright 三页实测：正文中上述元素均不可见；点顶部提醒按钮抽屉打开、内容完整显示（发布台超时 615px / 爬坡 192px / 库存 90px，扩展三块 43/117/142px，合并 123px）；关闭按钮、遮罩、Esc 均可关闭；无 JS 报错；`grep "<style\|style="` 无输出；新类已登记 `docs/ui-design-system.md`。
+- **备份**：`qq_feed/static/{index,expand,merged}.html.bak_sidedrawer`、`qq_feed/static/{app,expand,merged}.js.bak_sidedrawer`、`qq_feed/static/style.css.bak_sidedrawer`、`docs/ui-design-system.md.bak_sidedrawer`。

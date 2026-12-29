@@ -242,7 +242,9 @@
 | `.spin`（发布台）、`.m-mini-spin` / `.m-busy`（合并记录） | 加载态 |
 | `.lightbox` | 图片/视频大图预览 |
 | `.empty-state`（`.compact` `.mini`） | 空状态；`.empty-mark` 为 blob 装饰 |
-| `.banner`（`.err` `.warn` `.folded`） / `.overdue-alert`（`.folded`） | 页面级提示条；`.banner-row` + `.banner-fold`、`.od-head` + `.od-fold` 为收起/展开按钮（折叠状态存 `localStorage['qqfeed.fold']`，按提示签名生效，内容变化自动重新展开） |
+| `.banner`（`.err` `.warn`） / `.overdue-alert` | 提示条；发布台/频道扩展/合并记录均收进右侧抽屉，不在页面正文显示 |
+| `.side-drawer` + `.side-drawer-panel` / `.side-drawer-head` / `.side-drawer-body` | 右侧提醒抽屉（固定定位、半透明遮罩、贴右滑出；顶部「提醒」药丸/按钮打开，关闭按钮/遮罩/Esc 关闭） |
+| `.status-pill.has-alert` / `.notice-count` | 顶栏「提醒」入口的高亮与数量徽标 |
 
 ### 5.9 群/账号头像
 

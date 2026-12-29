@@ -18,6 +18,21 @@
   function loadUI() {
     try { return JSON.parse(localStorage.getItem(UI_KEY) || "{}"); } catch (e) { return {}; }
   }
+  /* 右侧提醒抽屉：顶部「提醒」按钮打开，关闭按钮/遮罩/Esc 关闭 */
+  function initSideDrawer() {
+    const d = $("#merged-side-drawer");
+    const btn = $("#merged-btn-notices");
+    if (!d) return;
+    const open = () => d.classList.remove("hidden");
+    const close = () => d.classList.add("hidden");
+    if (btn) btn.onclick = open;
+    const cl = $("#merged-side-drawer-close");
+    if (cl) cl.onclick = close;
+    d.addEventListener("click", (e) => { if (e.target === d) close(); });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !d.classList.contains("hidden")) close();
+    });
+  }
 
   function toast(msg) {
     const t = $("#toast");
@@ -239,11 +254,20 @@
   function renderMergedOverdue(s) {
     const box = $("#mergedOverdueAlert");
     if (!box) return;
+    const nb = $("#merged-notice-count");
+    const nbtn = $("#merged-btn-notices");
+    const noN = $("#mergedNoNotice");
     if (!s || !s.overdue) {
       box.classList.add("hidden");
       box.innerHTML = "";
+      if (nb) nb.textContent = "0";
+      if (nbtn) nbtn.classList.remove("has-alert");
+      if (noN) noN.classList.remove("hidden");
       return;
     }
+    if (nb) nb.textContent = "1";
+    if (nbtn) nbtn.classList.add("has-alert");
+    if (noN) noN.classList.add("hidden");
     const sec = Math.max(0, +s.overdue_seconds || 0);
     const dur = sec < 60 ? "<1 分钟" : `${Math.round(sec / 60)} 分钟`;
     const rec = s.next_record
@@ -855,9 +879,9 @@
       renderGroups();
       const only = $("#onlyMine");
       if (only) only.checked = true;
-      state.status = "sent";
+      state.status = "pending";
       document.querySelectorAll("#tabs .m-tab").forEach(x =>
-        x.classList.toggle("active", x.dataset.status === "sent"));
+        x.classList.toggle("active", x.dataset.status === "pending"));
       state.schedUin = uin;
       saveUI();
       loadFetchSources().catch(() => {});
@@ -1286,6 +1310,7 @@
   };
 
   // 恢复上次的标签页 / 账号 / 只看我的 / 排期账号
+  initSideDrawer();
   const uiSaved = loadUI();
   if (uiSaved.status) {
     state.status = uiSaved.status;
