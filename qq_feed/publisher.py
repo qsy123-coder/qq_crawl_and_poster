@@ -623,7 +623,8 @@ def _wait_result(page: Page, captured: list, timeout_s: int, sel: str = "",
     return False, ("no-confirmation" if (captured or sent) else "no-request")
 
 
-def verify_published(cfg: dict, text: str, tries: int = 4, delay: float = 12.0) -> tuple[bool, str]:
+def verify_published(cfg: dict, text: str, tries: int = 4, delay: float = 12.0,
+                     target: dict | None = None) -> tuple[bool, str]:
     """接口侧核对：目标频道最新几条里是否有刚发的内容。
 
     帖子广场列表有 10–60s 传播延迟，所以带重试。
@@ -632,13 +633,14 @@ def verify_published(cfg: dict, text: str, tries: int = 4, delay: float = 12.0) 
     from .api import FeedClient
     from .normalize import parse_feed
 
+    tcfg = target or cfg["target"]
     head = (text or "").strip().split("\n")[0][:20]
     last = "verify-empty"
     for attempt in range(tries):
         try:
             client = FeedClient(
-                cfg["target"]["guild_number"], count=5, delay=(0, 0),
-                referer=cfg["target"]["share_url"],
+                tcfg["guild_number"], count=5, delay=(0, 0),
+                referer=tcfg["share_url"],
                 cookie=session.get_cookie(cfg),
                 cookie_refresh=session.make_refresher(cfg))
             data = client.fetch_page(1, need_channel_list=True)
@@ -648,7 +650,7 @@ def verify_published(cfg: dict, text: str, tries: int = 4, delay: float = 12.0) 
             continue
         feeds = (data.get("data") or {}).get("vecFeed") or []
         for f in feeds[:5]:
-            p = parse_feed(f, cfg["target"]["guild_number"])
+            p = parse_feed(f, tcfg["guild_number"])
             if head and head in (p.get("text") or ""):
                 return True, p.get("source_key") or ""
         last = "verify-not-found"
@@ -658,7 +660,7 @@ def verify_published(cfg: dict, text: str, tries: int = 4, delay: float = 12.0) 
 
 
 def publish_post(ctx: BrowserContext, cfg: dict, post: dict, dry_run: bool = False,
-                 meta: dict | None = None) -> tuple[bool, str]:
+                 meta: dict | None = None, target: dict | None = None) -> tuple[bool, str]:
     # store 里 media 字段是 JSON 字符串，这里统一还原成 list
     post = dict(post)
     for key in ("local_media", "images_json", "videos_json"):
@@ -667,7 +669,7 @@ def publish_post(ctx: BrowserContext, cfg: dict, post: dict, dry_run: bool = Fal
                 post[key] = json.loads(post[key])
             except Exception:
                 post[key] = []
-    tcfg = cfg["target"]
+    tcfg = target or cfg["target"]
     pcfg = cfg["publish"]
     log_dir = cfg["storage"]["log_dir"]
     media_root = Path(cfg["storage"]["media_dir"])

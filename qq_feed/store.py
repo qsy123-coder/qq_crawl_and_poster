@@ -77,6 +77,44 @@ CREATE TABLE IF NOT EXISTS post_pool(
   added_at TEXT,
   added_by TEXT DEFAULT 'manual'
 );
+
+-- 创建频道后接入的附加发布目标（主频道仍来自 config.yaml target）
+CREATE TABLE IF NOT EXISTS publish_targets(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  guild_number TEXT UNIQUE NOT NULL,
+  guild_id TEXT,
+  name TEXT,
+  share_url TEXT,
+  owner_uin TEXT,
+  section TEXT DEFAULT '',
+  enabled INTEGER DEFAULT 1,
+  created_at TEXT,
+  updated_at TEXT
+);
+
+-- 每条帖子 × 每个发布目标的排期快照与发布结果
+CREATE TABLE IF NOT EXISTS post_target_results(
+  post_id INTEGER NOT NULL,
+  guild_number TEXT NOT NULL,
+  guild_id TEXT,
+  name TEXT,
+  is_main INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'pending',
+  account_uin TEXT,
+  target_feed_id TEXT,
+  target_poster_id TEXT,
+  feed_create_time TEXT,
+  feed_poster_id TEXT,
+  feed_guild_id TEXT,
+  feed_channel_id TEXT,
+  attempts INTEGER DEFAULT 0,
+  last_error TEXT,
+  published_at TEXT,
+  updated_at TEXT,
+  PRIMARY KEY(post_id, guild_number)
+);
+CREATE INDEX IF NOT EXISTS idx_ptr_status ON post_target_results(status);
+CREATE INDEX IF NOT EXISTS idx_ptr_guild ON post_target_results(guild_number);
 """
 
 # 老库补列：CREATE TABLE 已包含，迁移只处理已存在的表
@@ -260,14 +298,35 @@ class Store:
                                  (source_key,)).fetchone() is not None
 
     def last_published_at(self, uin: str | None = None) -> str | None:
+        vals: list[str] = []
         if uin:
             row = self.conn.execute(
                 "SELECT MAX(published_at) m FROM posts WHERE status='published' "
                 "AND account_uin=?", (uin,)).fetchone()
+            if row and row["m"]:
+                vals.append(row["m"])
+            try:
+                row2 = self.conn.execute(
+                    "SELECT MAX(published_at) m FROM post_target_results "
+                    "WHERE status='published' AND account_uin=?", (uin,)).fetchone()
+                if row2 and row2["m"]:
+                    vals.append(row2["m"])
+            except sqlite3.Error:
+                pass
         else:
             row = self.conn.execute(
                 "SELECT MAX(published_at) m FROM posts WHERE status='published'").fetchone()
-        return row["m"] if row and row["m"] else None
+            if row and row["m"]:
+                vals.append(row["m"])
+            try:
+                row2 = self.conn.execute(
+                    "SELECT MAX(published_at) m FROM post_target_results "
+                    "WHERE status='published'").fetchone()
+                if row2 and row2["m"]:
+                    vals.append(row2["m"])
+            except sqlite3.Error:
+                pass
+        return max(vals) if vals else None
 
     def last_publish_at(self) -> str | None:
         row = self.conn.execute(
@@ -370,6 +429,7 @@ class Store:
             "attempts=0, last_error=NULL, pinned=0 WHERE id=?", (post_id,))
         # 回到待审就不再是「已通过」
         self.conn.execute("DELETE FROM post_pool WHERE post_id=?", (int(post_id),))
+        self.conn.execute("DELETE FROM post_target_results WHERE post_id=?", (int(post_id),))
         self.conn.commit()
 
     def list(self, status: str | None = None, limit: int = 30) -> list[dict]:
@@ -515,6 +575,8 @@ class Store:
         self.conn.execute(
             "INSERT OR IGNORE INTO post_pool(post_id, added_at, added_by) VALUES(?,?,?)",
             (int(post_id), now, "approve"))
+        # 重新进入池子后，下次排期按当时启用的目标重新做快照
+        self.conn.execute("DELETE FROM post_target_results WHERE post_id=?", (int(post_id),))
         self.conn.commit()
 
     def approve(self, post_id: int, when: str, account_uin: str = "") -> None:
@@ -533,6 +595,7 @@ class Store:
             "UPDATE posts SET status='rejected', rejected_at=?, scheduled_at=NULL, pinned=0 "
             "WHERE id=?", (now_str(), post_id))
         self.conn.execute("DELETE FROM post_pool WHERE post_id=?", (int(post_id),))
+        self.conn.execute("DELETE FROM post_target_results WHERE post_id=?", (int(post_id),))
         self.conn.commit()
 
     def set_target_meta(self, post_id: int, feed_id: str, poster_id: str) -> None:

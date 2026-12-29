@@ -41,9 +41,21 @@ def capacity(cfg: dict) -> int:
     return n or int(cfg["publish"].get("max_per_day", 4))
 
 
-def target_per_day(cfg: dict) -> int:
-    """当天要发的总条数：publish.daily_target 与账号额度合计取小。"""
+def target_per_day(cfg: dict, store=None) -> int:
+    """当天要发的总条数：publish.daily_target 与账号额度合计取小。
+
+    有附加发布目标时，账号额度按「每频道发布计一次」折算为帖数（max_per_day // 目标数）。
+    """
     caps = capacity(cfg)
+    if store is not None:
+        try:
+            from . import targets as tmod
+            n = tmod.active_target_count(cfg, store)
+            if n > 1:
+                caps = sum(max(0, int(a["max_per_day"]) // n)
+                           for a in cfgmod.accounts(cfg) if a.get("enabled"))
+        except Exception:
+            pass
     want = int((cfg.get("publish") or {}).get("daily_target") or 0)
     return min(want, caps) if want else caps
 
@@ -70,17 +82,21 @@ def stage_target(cfg: dict, store=None, target: int | None = None) -> int:
     return base
 
 
-def split_quotas(cfg: dict, target: int, day: str | None = None) -> dict[str, int]:
+def split_quotas(cfg: dict, target: int, day: str | None = None,
+                 target_n: int = 1) -> dict[str, int]:
     """按发帖档位日目标把额度平铺到启用账号。
 
     尽量均分（任意两号差额 <= 1），余数账号按运营日轮换；单号不超过配置上限 max_per_day。
+    多发布目标时按「每频道计一次额度」：单号每日可发帖数 = max_per_day // target_n
+    （一条帖会同时发到 target_n 个频道）。
     例如 4 个账号、上限 4：目标 8 -> 2/2/2/2，10 -> 3/3/2/2（轮换），12 -> 3/3/3/3，
     14 -> 4/4/3/3（轮换），16 -> 4/4/4/4。
     """
     accs = [a for a in cfgmod.accounts(cfg) if a.get("enabled")]
     if not accs:
         return {}
-    caps = {a["uin"]: max(0, int(a["max_per_day"])) for a in accs}
+    tn = max(1, int(target_n or 1))
+    caps = {a["uin"]: max(0, int(a["max_per_day"]) // tn) for a in accs}
     try:
         t = max(0, min(int(target or 0), sum(caps.values())))
     except (TypeError, ValueError):
@@ -111,9 +127,16 @@ def split_quotas(cfg: dict, target: int, day: str | None = None) -> dict[str, in
 
 def day_quotas(cfg: dict, store=None, day: str | None = None,
                target: int | None = None) -> dict[str, int]:
-    """当天各账号的有效额度（按发帖档位变化）。"""
+    """当天各账号的有效额度（按发帖档位变化；多目标按频道次数折算成帖数）。"""
     day = day or today(cfg)
-    return split_quotas(cfg, stage_target(cfg, store, target), day)
+    tn = 1
+    if store is not None:
+        try:
+            from . import targets as tmod
+            tn = tmod.active_target_count(cfg, store)
+        except Exception:
+            tn = 1
+    return split_quotas(cfg, stage_target(cfg, store, target), day, target_n=tn)
 
 
 def pick_for_day(cfg: dict, store, day: str, target: int | None = None) -> str | None:

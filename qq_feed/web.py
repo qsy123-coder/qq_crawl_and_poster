@@ -44,6 +44,7 @@ from tg_feed import scheduler as tgsched
 from tg_feed import remote_sync as tgremote
 from . import violation as violmod
 from . import guild_create as guildcreatemod
+from . import targets as tmod
 
 log = logging.getLogger("qq_feed.web")
 
@@ -233,6 +234,8 @@ def requeue_overdue_posts(db: Store, now_local: datetime | None = None,
         db.conn.executemany(
             "INSERT OR IGNORE INTO post_pool(post_id, added_at, added_by) VALUES(?,?,?)",
             [(i, now_s, "requeue_overdue") for i in ids])
+        db.conn.executemany(
+            "DELETE FROM post_target_results WHERE post_id=?", [(i,) for i in ids])
         db.conn.commit()
     return {"requeued": len(ids),
             "cleared_violation": sum(1 for r in rows if int(r["v"] or 0))}
@@ -544,12 +547,131 @@ class App:
             self.last_error = str(e)
             self.status = "idle"
 
+    def _publish_targets(self, db, ctx, post: dict, uin: str, meta: dict) -> tuple[bool, str]:
+        """按帖子目标快照依次发到所有频道（主频道 + 启用中的新建频道）。
+
+        - 已 published / skipped 的目标跳过（重试不重复发）；
+        - 单个目标失败继续发其它目标；全部目标完成才算成功；
+        - 内容违规时立即停止并把剩余目标标 skipped；
+        - 成功时把主频道回执写进 meta，外层沿用 db.mark_published 兼容旧字段。
+        """
+        pid = int(post["id"])
+        rows = tmod.ensure_targets_for_publish(self.cfg, db, pid)
+        if not rows:
+            return False, "没有可用的发布目标"
+        errors: list[str] = []
+        executed = 0
+        for idx, row in enumerate(rows):
+            gn = str(row.get("guild_number") or "")
+            st = str(row.get("status") or "pending")
+            if st in ("published", "skipped"):
+                continue
+            if not int(row.get("is_main") or 0):
+                cur = db.conn.execute(
+                    "SELECT enabled FROM publish_targets WHERE guild_number=?", (gn,)).fetchone()
+                if not cur:
+                    tmod.update_post_target(db, pid, gn, status="skipped",
+                                            last_error="目标不存在", updated_at=tmod.now_str())
+                    continue
+                if not int(cur["enabled"] or 0):
+                    tmod.update_post_target(db, pid, gn, status="skipped",
+                                            last_error="目标已停用", updated_at=tmod.now_str())
+                    continue
+            tcfg = tmod.resolve_target_cfg(self.cfg, db, row)
+            tname = str(row.get("name") or gn)
+            if not tcfg.get("guild_number") or not tcfg.get("share_url"):
+                tmod.update_post_target(
+                    db, pid, gn, status="failed", account_uin=uin,
+                    attempts=int(row.get("attempts") or 0) + 1,
+                    last_error="缺少目标 share_url/guild_number",
+                    updated_at=tmod.now_str())
+                errors.append(f"{tname}: 缺少目标配置")
+                continue
+            if executed > 0:
+                # 同帖多频道之间短暂停顿，降低接口频控；不要求 90 分钟
+                try:
+                    time.sleep(5 + ((pid + executed) % 11))
+                except Exception:
+                    pass
+            executed += 1
+            tmeta: dict = {}
+            ok, detail = publish_post(ctx, self.cfg, post, dry_run=False, meta=tmeta,
+                                      target=tcfg)
+            if not ok and ("no-request" in detail or "no-confirmation" in detail):
+                try:
+                    vok, vid = verify_published(self.cfg, post.get("text") or "",
+                                               tries=1, delay=0, target=tcfg)
+                except Exception:
+                    vok, vid = False, ""
+                if vok:
+                    ok, detail = True, f"verified id={vid}"
+            if ok:
+                fid = detail.split("id=")[-1].strip() if "id=" in detail else ""
+                if not fid and "verified" not in detail:
+                    try:
+                        vok, vid = verify_published(self.cfg, post.get("text") or "",
+                                                   tries=2, delay=10, target=tcfg)
+                    except Exception:
+                        vok, vid = False, ""
+                    fid = vid if vok else ""
+                poster = tmeta.get("poster_id") or tmeta.get("feed_poster_id") or ""
+                tmod.update_post_target(
+                    db, pid, gn, status="published", account_uin=uin,
+                    target_feed_id=fid, target_poster_id=poster,
+                    feed_create_time=str(tmeta.get("feed_create_time") or ""),
+                    feed_poster_id=str(tmeta.get("feed_poster_id") or poster),
+                    feed_guild_id=str(tmeta.get("feed_guild_id") or ""),
+                    feed_channel_id=str(tmeta.get("feed_channel_id") or ""),
+                    last_error="", published_at=tmod.now_str(),
+                    updated_at=tmod.now_str())
+                continue
+            # 失败
+            tmod.update_post_target(
+                db, pid, gn, status="failed", account_uin=uin,
+                attempts=int(row.get("attempts") or 0) + 1,
+                last_error=str(detail)[:500], updated_at=tmod.now_str())
+            if violmod.is_violation_text(detail):
+                for r2 in rows[idx + 1:]:
+                    if r2.get("status") in ("pending", "failed"):
+                        tmod.update_post_target(db, pid, r2["guild_number"],
+                                                status="skipped",
+                                                last_error="内容违规终止",
+                                                updated_at=tmod.now_str())
+                return False, f"[{tname}] {detail}"
+            errors.append(f"{tname}: {str(detail)[:160]}")
+
+        rows2 = tmod.get_post_target_rows(db, pid)
+        remaining = [r for r in rows2 if r.get("status") in ("pending", "failed", "publishing")]
+        if errors or remaining:
+            if not errors:
+                errors = [f"{r.get('name') or r.get('guild_number')}: 状态 {r.get('status')}"
+                          for r in remaining]
+            return False, "多目标发布未完成：" + "；".join(errors[:4])
+        main_row = next((r for r in rows2
+                         if int(r.get("is_main") or 0) and r.get("status") == "published"), None)
+        if main_row:
+            meta["poster_id"] = main_row.get("target_poster_id") or ""
+            meta["feed_poster_id"] = (main_row.get("feed_poster_id")
+                                      or main_row.get("target_poster_id") or "")
+            meta["feed_create_time"] = main_row.get("feed_create_time") or ""
+            meta["feed_guild_id"] = main_row.get("feed_guild_id") or ""
+            meta["feed_channel_id"] = main_row.get("feed_channel_id") or ""
+            fid = main_row.get("target_feed_id") or ""
+        else:
+            fid = ""
+        n_extra = sum(1 for r in rows2
+                      if not int(r.get("is_main") or 0) and r.get("status") == "published")
+        extra = f"（含 {n_extra} 个新建频道）" if n_extra else ""
+        return True, (f"id={fid}" if fid else f"发布成功{extra}")
+
     def _do_publish(self, pid: int, dry: bool = False) -> None:
         db = self.db()
         try:
             post = db.get(pid)
             if not post:
                 return
+            # 有目标快照的帖子走多目标发布；历史排期帖没有快照仍按原逻辑只发主频道
+            use_fanout = (not dry) and bool(tmod.get_post_target_rows(db, int(pid)))
             cands = self._ordered_cands(db, post.get("account_uin") or "")
             if cands and post.get("account_uin") \
                     and cands[0]["uin"] != post.get("account_uin") \
@@ -666,7 +788,13 @@ class App:
                     self.last_log = f"#{pid} {'演练' if dry else '开始发布'}（账号 {acc['name']}）"
 
                     meta: dict = {}
-                    ok, detail = publish_post(ctx, self.cfg, post, dry_run=dry, meta=meta)
+                    if dry:
+                        ok, detail = publish_post(ctx, self.cfg, post, dry_run=True, meta=meta)
+                    elif use_fanout:
+                        ok, detail = self._publish_targets(db, ctx, post, uin, meta)
+                    else:
+                        ok, detail = publish_post(ctx, self.cfg, post, dry_run=False,
+                                                  meta=meta)
                     if dry:
                         self.last_log = f"#{pid} 演练完成（账号 {acc['name']}）：{detail}"
                     elif ok:
@@ -700,7 +828,7 @@ class App:
                                 return
                             # 点击后没拿到回执时，先在频道侧核对是不是其实已发出，
                             # 避免“已发出却判失败→重试→重复发帖”。
-                            if "no-request" in detail or "no-confirmation" in detail:
+                            if not use_fanout and ("no-request" in detail or "no-confirmation" in detail):
                                 try:
                                     vok, vid = verify_published(
                                         self.cfg, post.get("text") or "",
@@ -1657,11 +1785,32 @@ class Handler(BaseHTTPRequestHandler):
             db = self.app.db()
             try:
                 row = db.get(int(pid))
+                trows = tmod.target_rows_state(db, int(pid)) if row else []
             finally:
                 db.close()
             if not row:
                 return self._err(404, "not found")
-            return self._send(200, {"ok": True, "post": post_json(self.app.cfg, row)})
+            return self._send(200, {"ok": True, "post": post_json(self.app.cfg, row),
+                                    "targets": trows})
+        if path == "/api/guild/targets":
+            db = self.app.db()
+            try:
+                rows = tmod.all_extra_targets(db)
+                out = [{
+                    "guild_number": r.get("guild_number"),
+                    "guild_id": r.get("guild_id") or "",
+                    "name": r.get("name") or r.get("guild_number"),
+                    "share_url": r.get("share_url") or "",
+                    "owner_uin": r.get("owner_uin") or "",
+                    "enabled": bool(r.get("enabled")),
+                    "created_at": r.get("created_at") or "",
+                } for r in rows]
+                main = tmod.main_target(self.app.cfg)
+                cnt = tmod.active_target_count(self.app.cfg, db)
+            finally:
+                db.close()
+            return self._send(200, {"ok": True, "main": main, "targets": out,
+                                    "target_count": cnt})
         return self._err(404, "not found")
 
     def _route_post(self):
@@ -1736,7 +1885,57 @@ class Handler(BaseHTTPRequestHandler):
                 avatar_ext = ".jpg" if m.group(1).lower() in ("jpeg", "jpg") else "." + m.group(1).lower()
             r = guildcreatemod.create_guild(self.app, acc, name, desc, gtype=gtype,
                                             avatar_bytes=avatar_bytes, avatar_ext=avatar_ext)
+            if r.get("ok"):
+                warns: list[str] = []
+                gn = str(r.get("guild_number") or "").strip()
+                out_name = str(r.get("name") or name)
+                share = str(r.get("share_url") or (f"https://pd.qq.com/g/{gn}" if gn else ""))
+                if gn:
+                    db = self.app.db()
+                    try:
+                        r["target"] = tmod.upsert_created_target(
+                            db, gn, str(r.get("guild_id") or ""), out_name, share,
+                            uin, enabled=True)
+                    except Exception as e:
+                        log.warning("创建频道后登记发布目标失败：%s", e)
+                        warns.append(f"发布目标接入失败：{e}")
+                    finally:
+                        db.close()
+                    try:
+                        sid = f"qq_{gn}"
+                        existing = srcmod.get(self.app.cfg, sid)
+                        if existing:
+                            src = srcmod.update_source(self.app.cfg, sid,
+                                                       name=out_name, enabled=True)
+                        else:
+                            src = srcmod.add_source(self.app.cfg, "qq", gn,
+                                                    name=out_name, max_pages=5,
+                                                    resolve=False)
+                        r["source"] = src
+                    except Exception as e:
+                        log.warning("创建频道后登记采集来源失败：%s", e)
+                        warns.append(f"采集来源接入失败：{e}")
+                else:
+                    warns.append("未返回频道号，无法接入发布台")
+                if warns:
+                    r["warnings"] = warns
             return self._send(200 if r.get("ok") else 400, r)
+        if path.startswith("/api/guild/targets/") and path.endswith("/enabled"):
+            gn = urllib.parse.unquote(
+                path[len("/api/guild/targets/"):-len("/enabled")]).strip("/")
+            if not gn:
+                return self._err(400, "缺少频道号")
+            enabled = bool(body.get("enabled", True))
+            db = self.app.db()
+            try:
+                row = tmod.set_created_target_enabled(db, gn, enabled)
+                cnt = tmod.active_target_count(self.app.cfg, db)
+            finally:
+                db.close()
+            if not row:
+                return self._err(404, "目标频道不存在")
+            return self._send(200, {"ok": True, "target": row,
+                                    "target_count": cnt})
         if path == "/api/publish/inventory":
             db = self.app.db()
             try:

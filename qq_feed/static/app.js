@@ -6,6 +6,7 @@ const S = {
   account: '', source: '', sort: 'newest',
   sourceCounts: {}, sourceCountsLoaded: false, avatarSig: '',
   badSig: '', warnSig: '', overdueSig: '', firstState: true,
+  targets: [],
 };
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -438,10 +439,13 @@ async function syncCurrent() {
   try {
     const d = await api('/api/posts/' + S.current.id);
     const np = d.post;
+    const tSig = JSON.stringify(d.targets || []);
     if (np.status !== S.current.status || np.last_error !== S.current.last_error
         || !!np.overdue !== !!S.current.overdue || !!np.violation !== !!S.current.violation
-        || (np.violation_reason || '') !== (S.current.violation_reason || '')) {
+        || (np.violation_reason || '') !== (S.current.violation_reason || '')
+        || tSig !== JSON.stringify(S.targets || [])) {
       S.current = np;
+      S.targets = (d.targets || []).slice();
       S.media = (np.media || []).slice();
       renderDetail();
       const card = document.querySelector(`.card[data-id="${np.id}"] .dot`);
@@ -1072,6 +1076,7 @@ async function selectPost(id) {
   S.dirty = false;
   const data = await api('/api/posts/' + id);
   S.current = data.post;
+  S.targets = (data.targets || []).slice();
   S.media = (data.post.media || []).slice();
   renderList();
   renderDetail();
@@ -1255,6 +1260,23 @@ function renderDetail() {
         ${p.last_error ? `<section class="card-block error-card">
           <div class="card-head"><h3>上次错误</h3></div>
           <p class="err-text">${esc(p.last_error)}</p>
+        </section>` : ''}
+        ${(S.targets || []).length ? `<section class="card-block">
+          <div class="card-head">
+            <h3>发布目标</h3>
+            <span class="card-hint">${S.targets.filter(t => t.status === 'published').length}/${S.targets.filter(t => t.status !== 'skipped').length} 已发布</span>
+          </div>
+          <div class="target-list">${S.targets.map(t => {
+            const stLabel = { pending: '待发', publishing: '发布中', published: '已发布', failed: '失败', skipped: '已跳过' }[t.status] || t.status;
+            return `<div class="target-row">
+              <span class="tr-name">${esc(t.name || t.guild_number)}${t.is_main ? '（主频道）' : ''}</span>
+              <span class="tr-gn">${esc(t.guild_number || '')}</span>
+              <span class="tr-status ${esc(t.status || '')}">${esc(stLabel)}</span>
+              ${t.published_at ? `<span class="gtr-gn">${esc(t.published_at)}</span>` : ''}
+              ${t.account_uin ? `<span class="gtr-gn">账号 ${esc(accountName(t.account_uin))}</span>` : ''}
+              ${t.last_error ? `<span class="tr-err" title="${esc(t.last_error)}">${esc(t.last_error)}</span>` : ''}
+            </div>`;
+          }).join('')}</div>
         </section>` : ''}
 
         <section class="card-block">
@@ -1752,11 +1774,57 @@ function openGuildCreate() {
   if (r1) r1.checked = true;
   setGuildMsg(fallback.length ? '' : '没有可用账号，请先在「账号」里添加并扫码', fallback.length ? '' : 'err');
   $('#guild-modal').classList.remove('hidden');
+  loadGuildTargets();
   $('#guild-name').focus();
 }
 
 function closeGuildCreate() {
   $('#guild-modal').classList.add('hidden');
+}
+
+async function loadGuildTargets() {
+  const box = $('#guild-targets');
+  const cnt = $('#guild-target-count');
+  if (!box) return;
+  try {
+    const r = await api('/api/guild/targets');
+    const list = r.targets || [];
+    if (cnt) {
+      const on = list.filter(x => x.enabled).length;
+      cnt.textContent = `当前每条排期同时发到 ${r.target_count || 1} 个频道（主频道 + ${on} 个已启用）`;
+    }
+    if (!list.length) {
+      box.innerHTML = '<div class="guild-target-empty">还没有创建频道；创建成功后会自动加入采集来源和发布目标</div>';
+      return;
+    }
+    box.innerHTML = list.map(t => `<div class="guild-target-row ${t.enabled ? '' : 'off'}" data-gn="${esc(t.guild_number)}">
+      <span class="gtr-name">${esc(t.name || t.guild_number)}</span>
+      <span class="gtr-gn">${esc(t.guild_number)}</span>
+      <span class="gtr-owner">创建号 ${esc(t.owner_uin || '-')}</span>
+      <span class="sp"></span>
+      <a href="${esc(t.share_url || ('https://pd.qq.com/g/' + t.guild_number))}" target="_blank" rel="noreferrer">打开</a>
+      <button type="button" class="btn ${t.enabled ? 'ghost' : 'primary'} small gtr-toggle" data-gn="${esc(t.guild_number)}" data-enabled="${t.enabled ? '1' : '0'}">${t.enabled ? '停用' : '启用'}</button>
+    </div>`).join('');
+    box.querySelectorAll('.gtr-toggle').forEach(b => {
+      b.onclick = async () => {
+        const gn = b.dataset.gn;
+        const next = b.dataset.enabled !== '1';
+        b.disabled = true;
+        try {
+          await api(`/api/guild/targets/${encodeURIComponent(gn)}/enabled`, {
+            method: 'POST', body: JSON.stringify({ enabled: next }),
+          });
+          toast(next ? `已启用附加目标 ${gn}` : `已停用附加目标 ${gn}`);
+          await loadGuildTargets();
+        } catch (e) {
+          toast('切换失败：' + e.message, true);
+          b.disabled = false;
+        }
+      };
+    });
+  } catch (e) {
+    box.innerHTML = `<div class="guild-target-empty">读取已创建频道失败：${esc(e.message)}</div>`;
+  }
 }
 
 async function submitGuildCreate() {
@@ -1790,10 +1858,17 @@ async function submitGuildCreate() {
     });
     const msg = $('#guild-msg');
     msg.className = 'guild-msg ok';
+    const bits = [];
+    if (r.target) bits.push('已加入发布目标（后续一键排期同时发）');
+    if (r.source) bits.push('已加入采集来源');
+    if ((r.warnings || []).length) bits.push('注意：' + r.warnings.join('；'));
     msg.innerHTML = `创建成功：<b>${esc(r.name || name)}</b>（频道号 ${esc(r.guild_number || '-')}）` +
-      (r.share_url ? ` · <a href="${esc(r.share_url)}" target="_blank" rel="noreferrer">打开频道</a>` : '');
+      (r.share_url ? ` · <a href="${esc(r.share_url)}" target="_blank" rel="noreferrer">打开频道</a>` : '') +
+      (bits.length ? `<div class="guild-msg-sub">${esc(bits.join(' · '))}</div>` : '');
     toast(`频道创建成功：${r.guild_number || r.guild_id || name}`);
     loadState();
+    loadSources().catch(() => {});
+    loadGuildTargets();
   } catch (e) {
     setGuildMsg('创建失败：' + e.message, 'err');
     toast('创建频道失败：' + e.message, true);

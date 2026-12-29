@@ -19,6 +19,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from . import opday
+from . import targets as tmod
 
 log = logging.getLogger("qq_feed.planner")
 
@@ -101,6 +102,14 @@ def inventory_summary(store, cfg: dict, now: datetime | None = None) -> dict:
                              or accmod.stage_target(cfg, store) or 1)
         if not target_per_day:
             target_per_day = max(1, accmod.target_per_day(cfg))
+        # 多发布目标时账号额度按频道发布次数折算成帖数（每帖发 N 个频道）
+        tn = tmod.active_target_count(cfg, store)
+        if tn > 1:
+            from . import config as cfgmod
+            cap_posts = sum(max(0, int(a["max_per_day"]) // tn)
+                            for a in cfgmod.accounts(cfg) if a.get("enabled"))
+            if cap_posts > 0:
+                target_per_day = min(target_per_day, cap_posts)
     except Exception:
         target_per_day = 14
     now_s = now.strftime(FMT)
@@ -169,14 +178,17 @@ class Planner:
         # 排期面向「启用」账号；登录状态只影响实际发布时的选号，
         # 不能因为某号暂时标记未登录就把当天目标额降下来。
         self.accs = [a for a in cfgmod.accounts(cfg) if a["enabled"]]
-        caps = sum(a["max_per_day"] for a in self.accs)
+        # 每频道计一次额度：一条排期帖会发到 N 个频道（主频道 + 启用的新建频道），
+        # 单号每日可发帖数 = max_per_day // N
+        self.target_n = tmod.active_target_count(cfg, store)
+        caps = sum(max(0, int(a["max_per_day"]) // self.target_n) for a in self.accs)
         from . import ramp
         want = int(ramp.effective_target(store, cfg) or pub.get("daily_target") or 0)
         self.caps = caps
         self.day_target = min(want, caps) if want else caps
         if want and caps < want:
-            log.warning("每日目标 %s 条 > 账号额度合计 %s 条，按 %s 条执行",
-                        want, caps, caps)
+            log.warning("每日目标 %s 条 > 账号额度折算后合计 %s 条（%s 个发布目标），按 %s 条执行",
+                        want, caps, self.target_n, caps)
         # 频道扩展的已排/发布中/已发布时间：主频道排期必须避开同账号间隔，
         # 否则会像 12-23 #302 那样：扩展 12:31 发过，主频道 13:50 排进去后
         # 账号间隔未到，所有号都被堵住导致帖子超时未发。
@@ -299,7 +311,7 @@ class Planner:
         last_seen = self._last_seen_map()
         from . import accounts as accmod
         day_target = target if target is not None else (sum(usage.values()) + n)
-        quotas = accmod.split_quotas(self.cfg, day_target, day)
+        quotas = accmod.split_quotas(self.cfg, day_target, day, target_n=self.target_n)
         if not quotas:
             quotas = {a["uin"]: a["max_per_day"] for a in self.accs}
 
@@ -377,7 +389,19 @@ class Planner:
                     or (uin and uin != old_u):
                 self.store.set_scheduled(r["id"], t.strftime(FMT), uin or None)
                 changed += 1
+            # 新排进来的帖子（来自已通过池/待审）按当前启用目标写快照；
+            # 已在排期里的旧帖（status=scheduled）不补新频道，满足「只对之后新排期生效」
+            if r.get("_is_new") or r.get("status") in ("approved", "pending"):
+                self._snapshot_targets(int(r["id"]))
         return changed, chosen
+
+    def _snapshot_targets(self, post_id: int) -> None:
+        """按当前启用的发布目标给帖子写目标快照。"""
+        try:
+            tg = tmod.enabled_targets(self.cfg, self.store)
+            tmod.snapshot_post_targets(self.store, int(post_id), tg)
+        except Exception:
+            log.warning("写帖子目标快照失败 post=%s", post_id, exc_info=True)
 
     def _last_seen_map(self) -> dict[str, datetime | None]:
         """各账号最近一次发布：主频道 + 扩展频道取较晚者（跨频道间隔风控）。"""
@@ -484,7 +508,7 @@ class Planner:
 
         from . import accounts as accmod
         day_target = target if target is not None else self.day_target
-        quotas = accmod.split_quotas(self.cfg, day_target, ds)
+        quotas = accmod.split_quotas(self.cfg, day_target, ds, target_n=self.target_n)
         if not quotas:
             quotas = {a["uin"]: a["max_per_day"] for a in self.accs}
 
@@ -660,6 +684,7 @@ class Planner:
             uin = self._account_for(slot, post.get("account_uin") or "")
             self.store.approve(post_id, slot.strftime(FMT), uin)
             self.store.set_pinned(post_id, True)   # 手动时间：自动重排不再覆盖
+            self._snapshot_targets(int(post_id))
             return slot.strftime(FMT)
 
         self.store.set_pinned(post_id, False)
@@ -683,6 +708,7 @@ class Planner:
         else:
             self.store.approve(post_id, placeholder.strftime(FMT),
                                post.get("account_uin") or "")
+        self._snapshot_targets(int(post_id))
         self.reflow()
         row = self.store.get(post_id) or {}
         return row.get("scheduled_at") or placeholder.strftime(FMT)
@@ -776,6 +802,8 @@ class Planner:
         self.store.conn.execute(
             "INSERT OR IGNORE INTO post_pool(post_id, added_at, added_by) VALUES(?,?,?)",
             (int(post_id), now_s, str(added_by or "inventory_trim")[:30]))
+        self.store.conn.execute(
+            "DELETE FROM post_target_results WHERE post_id=?", (int(post_id),))
         self.store.conn.commit()
 
     def _main_pool_candidates(self, limit: int = 5000) -> list[dict]:

@@ -1188,3 +1188,15 @@
   - 发布台顶栏新增「创建频道」按钮 + `#guild-modal` 弹窗（账号下拉、公开/私密、头像文件、名称 1-15 字、简介 10-300 字、校验提示与结果链接），`app.js` 新增 `openGuildCreate/closeGuildCreate/submitGuildCreate`（长度按 QQ 口径：ASCII 0.5、其它 1）。
 - **实测**：用 217 账号调用 `POST /api/guild/create` 6.6s 成功创建测试频道（`guild_id=612827694101954534`，`guild_number` 解码为 `pd80373396`）；随后通过 `DeleteGuild` 接口（retcode=0）删除了该测试频道。Playwright 验证弹窗打开、账号下拉、简介长度校验、Esc 关闭均正常，无 JS 报错。
 - **备份**：`qq_feed/{web.py,static/index.html,static/app.js,static/style.css}.bak_guildcreate`、`docs/ui-design-system.md.bak_guildcreate`。
+
+### 11.10.58 创建频道接入发布台（采集来源 + 多目标同时发）Phase 1（2026-12-29）
+
+- **PRD**：`docs/created-channel-integration-prd.md`（已确认：接入采集来源 + 附加发布目标，不接频道扩展；一键排期铺到所有频道；所有账号轮流发；每频道计一次额度；存量排期不补发；弹窗内启停管理）。
+- **数据**：`Store` 新增 `publish_targets`（附加目标：guild_number/guild_id/name/share_url/owner_uin/section/enabled）与 `post_target_results`（post_id × guild_number 目标快照/结果：status/account_uin/target_feed_id/feed_*/attempts/last_error/published_at），`CREATE TABLE IF NOT EXISTS` 自动迁移；`approve_to_pool/reset/reject/requeue_overdue/_return_to_pool` 清理目标快照；`Store.last_published_at` 合并主帖与目标发布结果。
+- **新模块**：`qq_feed/targets.py`（主频道+附加目标合并 `enabled_targets`、`active_target_count`、`upsert_created_target`、`set_created_target_enabled`（停用把 pending 行标 skipped）、`snapshot_post_targets`、`resolve_target_cfg`、`update_post_target`、`target_rows_state`）。
+- **创建频道接入**：`POST /api/guild/create` 成功后自动写 `publish_targets(enabled=1)` 并补 `data/sources.json` QQ 来源（enabled=true、不自动拉取），返回 `target/source/warnings`；不写 expand 表。新增 `GET /api/guild/targets`、`POST /api/guild/targets/<guild_number>/enabled`。
+- **排期/额度**：`Planner` 计算 `target_n = 启用目标数`，单号每日可发帖数 = `max_per_day // target_n`（`accounts.split_quotas/day_quotas/target_per_day` 支持 `target_n`）；一键排期/单条排期给新排期帖写当前目标快照，已排期旧帖（无快照）保持只发主频道；`inventory_summary` 按折算后的帖数目标计算。
+- **多目标发布**：`publisher.verify_published/publish_post` 新增 `target` 参数；`web._publish_targets` 按目标快照逐频道发布（主频道优先，目标间 5–15s 停顿），单目标失败继续其它目标，已成功目标不重发；全部完成才 `mark_published`（`post_target_results` 记录各频道回执），部分失败沿用 `_fail_or_retry` 重试只补失败目标；内容违规立即停止并跳过剩余目标；无快照历史帖走原单目标逻辑。
+- **界面**：创建频道弹窗下方新增「已创建频道（附加发布目标）」列表（启用/停用开关、打开链接、当前每条排期发到 N 个频道提示）；成功提示显示「已加入发布目标/采集来源」；帖子详情新增「发布目标」卡逐频道显示待发/已发布/失败/跳过与错误；新类登记 `docs/ui-design-system.md`。
+- **验证**：新增 `tests/test_publish_targets.py` 4 项（目标快照/停用、额度折算、新排期快照且旧帖不补、部分失败重试只补失败目标）；全量 162 项单测通过。真实创建测试频道验证自动接入（target+source，不写扩展）及弹窗启停开关后，已删除测试频道与测试来源/目标行。发布台已重启。
+- **备份**：`qq_feed/{store,planner,accounts,publisher,web}.py.bak_multitarget`、`qq_feed/static/{app.js,index.html,style.css}.bak_multitarget`、`data/{qq_feed.db,sources.json}.bak_multitarget_test`。

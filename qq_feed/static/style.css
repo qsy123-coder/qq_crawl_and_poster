@@ -1206,6 +1206,29 @@ select.input { cursor: pointer; }
 .guild-msg.err { color: var(--danger-ink); }
 .guild-msg.ok { color: var(--ok); }
 .guild-msg a { color: var(--lake); }
+.guild-msg-sub { margin-top: 4px; font-size: 12px; color: var(--bark-55); }
+.guild-targets-wrap { border-top: 1px solid var(--line-soft); padding-top: 10px; }
+.guild-targets-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--bark-55); margin-bottom: 6px; }
+.guild-targets { display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; }
+.guild-target-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--linen); font-size: 12.5px; }
+.guild-target-row.off { opacity: .62; }
+.guild-target-row .gtr-name { font-weight: 500; color: var(--bark); }
+.guild-target-row .gtr-gn { color: var(--bark-40); font-size: 11.5px; }
+.guild-target-row .gtr-owner { color: var(--bark-55); font-size: 11.5px; }
+.guild-target-row .sp { flex: 1 1 auto; }
+.guild-target-row a { color: var(--lake); font-size: 12px; }
+.guild-target-empty { padding: 6px 2px; font-size: 12.5px; color: var(--bark-40); }
+
+/* 帖子详情：多目标发布状态 */
+.target-list { display: flex; flex-direction: column; gap: 6px; }
+.target-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--linen); font-size: 12.5px; }
+.target-row .tr-name { font-weight: 500; color: var(--bark); }
+.target-row .tr-gn { color: var(--bark-40); font-size: 11.5px; }
+.target-row .tr-status { padding: 1px 8px; border-radius: var(--radius-btn); font-size: 11.5px; background: var(--cream); color: var(--bark-70); }
+.target-row .tr-status.published { background: rgba(139, 157, 119, .28); color: var(--ok); }
+.target-row .tr-status.failed { background: var(--danger-bg); color: var(--danger-ink); }
+.target-row .tr-status.skipped { background: var(--line-soft); color: var(--bark-40); }
+.target-row .tr-err { color: var(--danger); font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 账号面板 */
 .acct-add {
