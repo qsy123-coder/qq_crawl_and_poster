@@ -49,6 +49,37 @@ def _stage_fresh(r: dict, attr_uin, attr_nick, traffic: dict, now=None):
     return True, ""
 
 
+def _merged_account_rows(app) -> list[dict]:
+    """合并记录可见账号：发布台账号 + 合并配置里的排期/署名账号（取并集）。
+
+    在发布台「账号」里移除账号只删 data/accounts.yaml；merged.schedule.accounts
+    与 merged.attribution_uin 仍在用这些号，取并集后合并页账号卡片不会跟着消失。
+    """
+    rows: list[dict] = []
+    seen: set[str] = set()
+    for a in cfgmod.accounts(app.cfg):
+        u = str(a.get("uin") or "").strip()
+        if u and u not in seen:
+            seen.add(u)
+            rows.append(dict(a))
+    m = _cfg_merged(app)
+
+    def _add(uin, name: str = ""):
+        u = str(uin or "").strip()
+        if not u or u in seen:
+            return
+        seen.add(u)
+        rows.append({"uin": u, "name": name or u, "enabled": True})
+
+    try:
+        for u in sched.sched_uins(app):
+            _add(u, u)
+    except Exception:
+        pass
+    _add(m.get("attribution_uin"), str(m.get("attribution_nick") or ""))
+    return rows
+
+
 def _accounts_overview(app) -> dict:
     """账号 + 头像 + 群聊。当前在线号实时抓群列表并缓存，离线号用上次缓存。"""
     db = app.db()
@@ -80,7 +111,7 @@ def _accounts_overview(app) -> dict:
 
         attr_uin = str((app.cfg.get("merged") or {}).get("attribution_uin") or "")
         out = []
-        for a in cfgmod.accounts(app.cfg):
+        for a in _merged_account_rows(app):
             uin = a["uin"]
             acc_counts = ms.counts(db.path, uin)
             try:
@@ -265,7 +296,7 @@ def _uin_nick(app, uin: str) -> str:
     m = _cfg_merged(app)
     if uin and uin == str(m.get("attribution_uin") or ""):
         return str(m.get("attribution_nick") or uin)
-    for a in cfgmod.accounts(app.cfg):
+    for a in _merged_account_rows(app):
         if a["uin"] == uin:
             return a.get("name") or uin
     return uin

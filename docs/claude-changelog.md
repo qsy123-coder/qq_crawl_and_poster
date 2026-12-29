@@ -1161,3 +1161,11 @@
   - 合并记录 `/merged`：顶栏新增「提醒」`#merged-btn-notices`；`#mergedOverdueAlert` 移入 `#merged-side-drawer`（无超时时显示「暂无提醒」）。
 - **验证**：Playwright 三页实测：正文中上述元素均不可见；点顶部提醒按钮抽屉打开、内容完整显示（发布台超时 615px / 爬坡 192px / 库存 90px，扩展三块 43/117/142px，合并 123px）；关闭按钮、遮罩、Esc 均可关闭；无 JS 报错；`grep "<style\|style="` 无输出；新类已登记 `docs/ui-design-system.md`。
 - **备份**：`qq_feed/static/{index,expand,merged}.html.bak_sidedrawer`、`qq_feed/static/{app,expand,merged}.js.bak_sidedrawer`、`qq_feed/static/style.css.bak_sidedrawer`、`docs/ui-design-system.md.bak_sidedrawer`。
+
+### 11.10.55 合并记录账号列表与发布台账号解耦（2026-12-29）
+
+- **现象**：在发布台「账号」里移除账号（如 3092213701）后，合并记录页的账号卡片也一起消失（合并记录页 `#acctStrip` 只剩 217/337/142）。
+- **根因**：`merged_web._accounts_overview` 和 `_uin_nick` 都只遍历 `cfgmod.accounts()`（config.yaml accounts + data/accounts.yaml），而 `/api/accounts/remove` 只从 data/accounts.yaml 删除；`merged.schedule.accounts` / `merged.attribution_uin` 仍在使用这些账号，但合并页不再显示它们。
+- **修复（`qq_feed/merged_web.py`）**：新增 `_merged_account_rows(app)`：发布台账号与「merged 排期账号（`sched.sched_uins`）+ 署名号（`merged.attribution_uin`，昵称取 `attribution_nick`）」取并集；`_accounts_overview` 与 `_uin_nick` 改用该并集。投递/排期本身原本走 `merged_sched.sched_uins`，不受影响。
+- **验证**：重启后 `GET /api/accounts/overview` 返回 217/337/142/309（309 昵称 Fiona、attribution=true）；Playwright 打开 `/merged` 显示 4 张账号卡，309 标「署名专用」，无 JS 报错。仅暂存了本次改动，用户此前未提交的“允许投递账号/群校验”改动仍留在工作区。
+- **备份**：`qq_feed/merged_web.py.bak_mergedacct`。
