@@ -2418,26 +2418,41 @@ async function pullAllSources() {
 function openAccounts() {
   renderAccounts();
   $('#acct-modal').classList.remove('hidden');
-  $('#acct-uin').focus();
+  if ($('#acct-name')) $('#acct-name').focus();
 }
 
 async function addAccount() {
-  const uin = ($('#acct-uin').value || '').trim();
   const name = ($('#acct-name').value || '').trim();
   const cap = parseInt($('#acct-cap').value || '4', 10);
   const gap = parseInt($('#acct-gap').value || '90', 10);
-  if (!/^\d{5,12}$/.test(uin)) { toast('填 5-12 位 QQ 号', true); return; }
+  if (!Number.isFinite(cap) || cap < 1 || cap > 100) return toast('每日上限范围 1–100', true);
+  if (!Number.isFinite(gap) || gap < 5 || gap > 1440) return toast('间隔范围 5–1440 分钟', true);
+  QR.done = false;
+  QR.lastTs = 0;
+  QR.uin = '__new__';
+  QR.name = '新账号';
+  $('#qr-who').textContent = '新增账号（扫码后自动识别 QQ 号）';
+  $('#qr-avatar').innerHTML = '';
+  $('#qr-uin').textContent = '扫码后自动识别';
+  $('#qr-img').classList.add('hidden');
+  $('#qr-img').src = '';
+  $('#qr-ph').classList.remove('hidden');
+  $('#qr-ph').textContent = '正在启动无头浏览器…';
+  qrStatus('准备中…');
+  qrShow(true);
   try {
-    await api('/api/accounts/add', {
+    const r = await api('/api/login/start', {
       method: 'POST',
-      body: JSON.stringify({ uin, name, max_per_day: cap, gap_minutes: gap }),
+      body: JSON.stringify({
+        new_account: true, name, max_per_day: cap, gap_minutes: gap, timeout: 240,
+      }),
     });
-    $('#acct-uin').value = '';
-    $('#acct-name').value = '';
-    toast('已添加 ' + uin + '，点「扫码」登录');
-    await loadState();
-    renderAccounts();
-  } catch (e) { toast(e.message, true); }
+    qrRender(r);
+    startQrPoll();
+  } catch (e) {
+    qrStatus(e.message, 'err');
+    $('#qr-ph').textContent = '启动失败';
+  }
 }
 
 async function removeAccount(uin) {
@@ -2559,11 +2574,19 @@ function qrRender(st) {
   if (st.state === 'success' && !QR.done) {
     QR.done = true;
     stopQrPoll();
-    toast(QR.name + ' 登录成功');
+    const created = st.created_uin || '';
+    const msg = st.new_account
+      ? (created ? (st.created_existing ? `账号 ${created} 已存在，已更新登录态` : `已添加账号 ${created}`)
+        : '登录成功')
+      : (QR.name + ' 登录成功');
+    toast(msg);
     loadState().then(renderAccounts);
     setTimeout(() => {
       qrShow(false);
       $('#qr-img').src = '';
+      if (st.new_account && created && !st.created_existing && $('#acct-name')) {
+        $('#acct-name').value = '';
+      }
       if (!$('#acct-modal').classList.contains('hidden')) renderAccounts();
       renderAcctFilter();
     }, 1200);

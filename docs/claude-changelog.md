@@ -1268,3 +1268,13 @@
 - **接口/后端**：新增 `POST /api/accounts/limits {uin,max_per_day,gap_minutes}`；`config.set_account_limits` 更新 `data/accounts.yaml`（追加账号）与 `config.yaml` 对应账号块（正则只改 max_per_day/gap_minutes，保留注释），并同步内存 cfg + `reload_accounts()`。
 - **验证**：Playwright 实测抽屉 6 个区块全部可见，排期概况显示 `排期 84/84 条 · 库存 7 天 · 每帖 2 频道` 等完整字段；库存天数改 5 保存后库存目标变 60 条（summary 84/60），恢复 7 回到 84；账号额度保存（4/90）提示成功且配置文件未被破坏（值仍 4/90）；提醒抽屉不再包含档位/库存卡；无 JS 报错。全量单测通过。
 - **备份**：`qq_feed/{config,web}.py.bak_scheddrawer`、`qq_feed/static/{index.html,app.js,style.css}.bak_scheddrawer`。
+
+### 11.10.65 添加账号改为弹二维码扫码、自动识别 QQ 号（2026-12-29）
+
+- **需求**：账号面板点「添加账号」直接弹二维码，不再要求手输 QQ 号。
+- **实现**：
+  - `login_session.py`：`LoginSession` 新增 `new_account/new_name/new_cap/new_gap` 模式；空 profile 启动扫码页，登录成功（skey/p_skey）后从 cookie `p_uin/uin/superuin/pt2gguin` 识别 uin、`ptnick_<uin>`（hex UTF-8）识别昵称；`_finalize_new_account` 先把 cookie 保存到 `data/auth/<uin>.json`，关闭浏览器后把临时 profile 移到 `data/profile_<uin>`（目标已存在则复用旧目录），新账号写入 `data/accounts.yaml`（备注/昵称/上限/间隔）；若扫的是已有账号则只更新登录态不重复添加；失败/超时/取消自动清理临时 profile。
+  - `web.py`：新增 `App.login_start_new`（会话 key `__new__`，独立锁，成功后 `reload_accounts` + 登录态写 setting）；`POST /api/login/start` 支持 `{new_account:true, name, max_per_day, gap_minutes}`。
+  - `index.html`：账号弹窗去掉 QQ 号输入框，按钮改「添加账号（扫码）」；`app.js`：点击后调用新账号扫码会话（`qr/login/status?uin=__new__` 轮询，成功 toast 自动添加的 uin 并刷新账号列表，已存在则提示更新登录态）。
+- **验证**：Playwright 实测账号弹窗无 QQ 号输入框，点「添加账号（扫码）」3.0s 弹出二维码并进入 `waiting`，关闭 QR 后会话取消、临时 profile 清理；新增 `tests/test_login_new_account.py` 3 项（cookie 识别 uin/昵称、已有账号不重复、新账号移动 profile 并写 accounts.yaml）；全量 167 项单测通过。
+- **备份**：`qq_feed/{login_session.py,web.py}.bak_qradd`、`qq_feed/static/{index.html,app.js}.bak_qradd`、`docs/ui-design-system.md.bak_qradd`。

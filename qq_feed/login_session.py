@@ -13,8 +13,10 @@ browser_lock 串行化「扫码 / 发布 / 删除 / 检测」。
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
+from pathlib import Path
 
 from . import browser as browsemod
 from . import qr as qrmod
@@ -29,7 +31,8 @@ TERMINAL = ("success", "timeout", "error", "cancelled")
 class LoginSession:
     def __init__(self, cfg: dict, *, account: dict | None = None,
                  on_success=None, on_exit=None, timeout: float = 240.0,
-                 force: bool = False):
+                 force: bool = False, new_account: bool = False,
+                 new_name: str = "", new_cap: int = 4, new_gap: int = 90):
         self.cfg = cfg
         self.account = dict(account or {})
         self.account.setdefault("uin", (cfg.get("account") or {}).get("uin", ""))
@@ -37,8 +40,24 @@ class LoginSession:
         # force=True：手动点「扫码」时先清掉本地旧 cookie/localStorage，强制
         # 走一次全新扫码。否则只要本地 skey/p_skey 还没到 48h 到期，会直接
         # 返回「已是登录态，无需扫码」，无法续期票据。
+        self.new_account = bool(new_account)
+        if self.new_account:
+            self.account["uin"] = ""
+            force = True
         self._force = bool(force)
         self.force = bool(force)
+        self.new_name = str(new_name or "").strip()
+        try:
+            self.new_cap = max(1, min(100, int(new_cap or 4)))
+        except (TypeError, ValueError):
+            self.new_cap = 4
+        try:
+            self.new_gap = max(5, min(1440, int(new_gap or 90)))
+        except (TypeError, ValueError):
+            self.new_gap = 90
+        self.new_uin = ""
+        self.new_nickname = ""
+        self.new_existing = False
         self.on_success = on_success
         self.on_exit = on_exit
         self.state = "idle"        # idle|starting|waiting|success|timeout|error|cancelled
@@ -92,7 +111,80 @@ class LoginSession:
             "error": self.error,
             "uin": self.account.get("uin", ""),
             "force": self._force,
+            "new_account": self.new_account,
+            "created_uin": self.new_uin,
+            "created_existing": bool(self.new_existing),
         }
+
+    # ---------- 新账号扫码识别 / 落库 ----------
+    @staticmethod
+    def _detect_uin(ctx) -> str:
+        """登录成功后从 cookie（p_uin / uin / superuin / pt2gguin）识别 QQ 号。"""
+        try:
+            for c in ctx.cookies():
+                if c.get("name") in ("p_uin", "uin", "superuin", "pt2gguin") \
+                        and "qq.com" in (c.get("domain") or ""):
+                    m = re.search(r"(\d{5,12})", str(c.get("value") or ""))
+                    if m:
+                        return m.group(1)
+        except Exception:
+            pass
+        return ""
+
+    @staticmethod
+    def _detect_nick(ctx, uin: str) -> str:
+        """ptnick_<uin> cookie 是 UTF-8 的 hex，能解出来就当默认昵称。"""
+        try:
+            for c in ctx.cookies():
+                if c.get("name") == f"ptnick_{uin}":
+                    try:
+                        return bytes.fromhex(
+                            str(c.get("value") or "")).decode("utf-8", "ignore").strip()
+                    except Exception:
+                        return ""
+        except Exception:
+            pass
+        return ""
+
+    def _finalize_new_account(self) -> None:
+        import shutil
+        from . import config as cfgmod
+        uin = self.new_uin
+        if not uin:
+            raise RuntimeError("登录成功但未能识别 QQ 号")
+        existing = any(str(a.get("uin")) == uin for a in cfgmod.accounts(self.cfg))
+        self.new_existing = existing
+        pending = Path(str(self.account.get("profile_dir") or ""))
+        target = cfgmod.ROOT / "data" / f"profile_{uin}"
+        if existing:
+            if pending.is_dir():
+                shutil.rmtree(pending, ignore_errors=True)
+            self.message = f"账号 {uin} 已存在，已更新登录态"
+            log.info("扫码添加：账号 %s 已存在（未重复添加），已更新登录态", uin)
+            return
+        if target.exists():
+            # 旧 profile 目录还在（之前移除账号时保留）：直接复用它，丢弃临时 profile
+            if pending.is_dir():
+                shutil.rmtree(pending, ignore_errors=True)
+        else:
+            moved = False
+            for _ in range(15):
+                try:
+                    if pending.is_dir():
+                        shutil.move(str(pending), str(target))
+                    moved = True
+                    break
+                except Exception:
+                    time.sleep(0.3)
+            if not moved:
+                raise RuntimeError(f"移动新账号 profile 失败：{pending} -> {target}")
+        name = self.new_name or self.new_nickname or uin
+        try:
+            cfgmod.add_extra_account(uin, name, self.new_cap, self.new_gap)
+        except ValueError:
+            self.new_existing = True
+        self.message = f"已添加账号 {uin}（{name}）"
+        log.info("扫码添加账号成功：%s（%s），profile=%s", uin, name, target)
 
     # ---------- 内部 ----------
     def _set_qr(self, page) -> None:
@@ -218,8 +310,16 @@ class LoginSession:
             last_qr = time.time()
             while not self._stop.is_set() and time.time() < self.deadline:
                 if self._logged(ctx, page):
-                    ok = True
-                    break
+                    if self.new_account:
+                        uin = self._detect_uin(ctx)
+                        if uin:
+                            self.new_uin = uin
+                            self.new_nickname = self._detect_nick(ctx, uin)
+                            ok = True
+                            break
+                    else:
+                        ok = True
+                        break
                 now = time.time()
                 if self.qr_bytes is None and now - last_qr >= 2.0:
                     # 首屏没截到码时快速重试，不必等 45s 刷新周期
@@ -257,7 +357,9 @@ class LoginSession:
             if ok and ctx is not None:
                 # 先把登录 cookie 落盘，再关闭浏览器（session cookie 可能随关闭丢失）
                 try:
-                    browsemod.save_auth(ctx, self.account.get("uin") or "")
+                    auth_key = self.new_uin if self.new_account else (
+                        self.account.get("uin") or "")
+                    browsemod.save_auth(ctx, auth_key)
                 except Exception:
                     log.warning("保存登录 cookie 失败", exc_info=True)
             if pw is not None:
@@ -265,9 +367,28 @@ class LoginSession:
                     browsemod.close(pw, ctx)
                 except Exception:
                     log.warning("关闭登录浏览器失败", exc_info=True)
+            if self.new_account:
+                if ok:
+                    try:
+                        self._finalize_new_account()
+                    except Exception as e:
+                        log.exception("新账号后处理失败")
+                        ok = False
+                        self.state = "error"
+                        self.error = str(e)
+                        self.message = "添加账号失败"
+                if not ok:
+                    try:
+                        pending = Path(str(self.account.get("profile_dir") or ""))
+                        if pending.is_dir():
+                            import shutil
+                            shutil.rmtree(pending, ignore_errors=True)
+                    except Exception:
+                        pass
             if ok:
                 self.state = "success"
-                self.message = "登录成功，登录态已保存"
+                if not self.new_account:
+                    self.message = "账号已存在，已更新登录态" if self.new_existing else "登录成功，登录态已保存"
                 self.error = ""
                 self.qr_bytes = None
                 try:

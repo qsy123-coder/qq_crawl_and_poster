@@ -1391,6 +1391,57 @@ class App:
             return {"ok": False, "error": "上一轮扫码还没结束"}
         return {"ok": True, **s.snapshot()}
 
+    def login_start_new(self, name: str = "", max_per_day: int = 4,
+                        gap_minutes: int = 90, timeout: float = 240.0) -> dict:
+        """扫码添加新账号：不输入 QQ 号，扫完从 cookie 识别 uin 自动建账号并保存登录态。"""
+        key = "__new__"
+        cur = self.qr_login.get(key)
+        if cur and cur.running:
+            return {"ok": True, "already": True, **cur.snapshot()}
+        lock = self.lock_for(key)
+        if not lock.acquire(blocking=False):
+            return {"ok": False, "error": "正在添加其他账号，请稍候"}
+        import uuid
+        pending = cfgmod.ROOT / "data" / f"tmp_profile_new_{uuid.uuid4().hex[:8]}"
+        acc = {"uin": "", "name": str(name or ""), "profile_dir": str(pending), "proxy": ""}
+        holder: dict = {}
+
+        def on_success() -> None:
+            s = holder.get("s")
+            uin = s.new_uin if s else ""
+            if not uin:
+                return
+            self.login[uin] = True
+            self.last_error = ""
+            if not s.new_existing:
+                self.reload_accounts()
+                self.last_log = f"已通过扫码添加账号 {uin}"
+            else:
+                self.last_log = f"账号 {uin} 已存在，已更新登录态"
+            try:
+                d = self.db()
+                d.set_setting(f"login_{uin}", "1")
+                d.close()
+            except Exception:
+                log.warning("记录扫码登录状态失败", exc_info=True)
+
+        def on_exit() -> None:
+            try:
+                lock.release()
+            except RuntimeError:
+                log.warning("新账号扫码锁已被释放")
+
+        s = LoginSession(self.cfg, account=acc, on_success=on_success,
+                         on_exit=on_exit, timeout=timeout, force=True,
+                         new_account=True, new_name=name,
+                         new_cap=max_per_day, new_gap=gap_minutes)
+        holder["s"] = s
+        self.qr_login[key] = s
+        if not s.start():
+            lock.release()
+            return {"ok": False, "error": "上一轮扫码还没结束"}
+        return {"ok": True, **s.snapshot()}
+
     def login_status(self, uin: str) -> dict:
         s = self.qr_login.get(uin)
         if not s:
@@ -2060,14 +2111,22 @@ class Handler(BaseHTTPRequestHandler):
                 out["error"] = self.app.last_error
             return self._send(200, out)
         if path == "/api/login/start":
-            uin = str(body.get("uin") or "")
-            if not uin:
-                return self._err(400, "缺少 uin")
             try:
                 tmo = int(body.get("timeout") or 240)
             except (TypeError, ValueError):
                 tmo = 240
             tmo = max(60, min(900, tmo))
+            if body.get("new_account"):
+                try:
+                    cap = max(1, min(100, int(body.get("max_per_day") or 4)))
+                    gap = max(5, min(1440, int(body.get("gap_minutes") or 90)))
+                except (TypeError, ValueError):
+                    cap, gap = 4, 90
+                r = self.app.login_start_new(str(body.get("name") or ""), cap, gap, tmo)
+                return self._send(200 if r.get("ok") else 409, r)
+            uin = str(body.get("uin") or "")
+            if not uin:
+                return self._err(400, "缺少 uin")
             force = body.get("force")
             force = True if force is None else bool(force)
             r = self.app.login_start(uin, tmo, force=force)
