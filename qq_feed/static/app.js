@@ -345,6 +345,8 @@ async function loadState() {
       stopBtn.className = crawling ? 'btn warn small' : 'btn ghost small';
     }
 
+    renderTargetsPanel(s.publish_targets || {});
+
     const badge = (badAccs.length ? `⚠ ${badAccs.length} 个账号掉线 · ` : '')
       + (overdue.length ? `⚠ ${overdue.length} 条超时未发 · ` : '');
     document.title = badge + (s.status === 'publishing' ? '发布中… · ' : '') + 'QQ频道发布台';
@@ -1731,6 +1733,49 @@ async function syncRemote() {
     toast(`同步完成：扫描 ${r.scanned} 条，补全 ${r.updated.length} 条`);
     await afterAction();
   } catch (e) { toast('同步失败：' + e.message, true); }
+}
+
+/* ---------------- 发布目标面板（主频道 + 创建频道） ---------------- */
+function renderTargetsPanel(info) {
+  const box = $('#targets-list');
+  const sum = $('#targets-summary');
+  if (!box) return;
+  const main = info.main || {};
+  const extra = info.extra || [];
+  const total = info.target_count || 1;
+  const on = extra.filter(x => x.enabled).length;
+  if (sum) {
+    sum.textContent = `主频道 + ${on} 个新频道 · 每帖同时发 ${total} 个频道（额度按频道次数折算）`;
+  }
+  const rowHTML = (t, isMain) => `<div class="target-row ${t.enabled ? '' : 'off'}">
+    <span class="tr-name">${esc(t.name || t.guild_number || '')}${isMain ? '（主）' : ''}</span>
+    <span class="tr-gn">${esc(t.guild_number || '')}</span>
+    ${isMain ? '<span class="tp-tag ok">主频道</span>'
+      : `<span class="tp-tag ${t.in_sources ? 'ok' : 'warn'}">${t.in_sources ? '来源✓' : '来源未接入'}</span>`}
+    <span class="sp"></span>
+    ${isMain ? '' : `<button type="button" class="btn ${t.enabled ? 'ghost' : 'primary'} small tp-toggle" data-gn="${esc(t.guild_number)}" data-enabled="${t.enabled ? '1' : '0'}">${t.enabled ? '停用' : '启用'}</button>`}
+    <a href="${esc(t.share_url || ('https://pd.qq.com/g/' + (t.guild_number || '')))}" target="_blank" rel="noreferrer">打开</a>
+  </div>`;
+  box.innerHTML = rowHTML(main, true) + extra.map(t => rowHTML(t, false)).join('') +
+    (extra.length ? '' : '<div class="target-empty">还没有新建频道；「创建频道」成功后会显示在这里并加入同时发布</div>');
+  box.querySelectorAll('.tp-toggle').forEach(b => {
+    b.onclick = async () => {
+      const gn = b.dataset.gn;
+      const next = b.dataset.enabled !== '1';
+      b.disabled = true;
+      try {
+        await api(`/api/guild/targets/${encodeURIComponent(gn)}/enabled`, {
+          method: 'POST', body: JSON.stringify({ enabled: next }),
+        });
+        toast(next ? `已启用附加目标 ${gn}` : `已停用附加目标 ${gn}`);
+        await loadState();
+        if (!$('#guild-modal').classList.contains('hidden')) loadGuildTargets();
+      } catch (e) {
+        toast('切换失败：' + e.message, true);
+        b.disabled = false;
+      }
+    };
+  });
 }
 
 /* ---------------- 创建 QQ 频道 ---------------- */

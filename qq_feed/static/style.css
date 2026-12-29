@@ -1219,6 +1219,21 @@ select.input { cursor: pointer; }
 .guild-target-row a { color: var(--lake); font-size: 12px; }
 .guild-target-empty { padding: 6px 2px; font-size: 12.5px; color: var(--bark-40); }
 
+/* 发布台侧栏：发布目标面板（主频道 + 已创建频道） */
+.targets-panel { flex: 0 0 auto; margin: 0 14px 8px; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 14px; background: var(--linen); }
+.targets-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.targets-panel-title { font-size: 12.5px; font-weight: 600; color: var(--bark); }
+.targets-summary { font-size: 11.5px; color: var(--bark-55); }
+.targets-list { display: flex; flex-direction: column; gap: 5px; max-height: 158px; overflow-y: auto; }
+.targets-panel .target-row { padding: 4px 8px; font-size: 12px; }
+.targets-panel .target-row .tr-name { font-weight: 500; }
+.targets-panel .target-row .sp { flex: 1 1 auto; }
+.targets-panel .target-row a { color: var(--lake); font-size: 11.5px; }
+.target-empty { font-size: 11.5px; color: var(--bark-40); padding: 2px 0; }
+.tp-tag { font-size: 11px; padding: 1px 7px; border-radius: var(--radius-btn); background: var(--cream); color: var(--bark-55); }
+.tp-tag.ok { background: rgba(139, 157, 119, .25); color: var(--ok); }
+.tp-tag.warn { background: var(--danger-bg); color: var(--danger-ink); }
+
 /* 帖子详情：多目标发布状态 */
 .target-list { display: flex; flex-direction: column; gap: 6px; }
 .target-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--linen); font-size: 12.5px; }

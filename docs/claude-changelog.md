@@ -1200,3 +1200,13 @@
 - **界面**：创建频道弹窗下方新增「已创建频道（附加发布目标）」列表（启用/停用开关、打开链接、当前每条排期发到 N 个频道提示）；成功提示显示「已加入发布目标/采集来源」；帖子详情新增「发布目标」卡逐频道显示待发/已发布/失败/跳过与错误；新类登记 `docs/ui-design-system.md`。
 - **验证**：新增 `tests/test_publish_targets.py` 4 项（目标快照/停用、额度折算、新排期快照且旧帖不补、部分失败重试只补失败目标）；全量 162 项单测通过。真实创建测试频道验证自动接入（target+source，不写扩展）及弹窗启停开关后，已删除测试频道与测试来源/目标行。发布台已重启。
 - **备份**：`qq_feed/{store,planner,accounts,publisher,web}.py.bak_multitarget`、`qq_feed/static/{app.js,index.html,style.css}.bak_multitarget`、`data/{qq_feed.db,sources.json}.bak_multitarget_test`。
+
+### 11.10.59 发布台主面板显示发布目标（2026-12-29）
+
+- **需求**：上一步加的「已创建频道/附加发布目标」只在创建弹窗和帖子详情里，要显示到发布台主面板。
+- **实现**：
+  - `/api/state` 新增 `publish_targets: {main, extra:[{guild_number,name,share_url,owner_uin,enabled,in_sources,created_at}], target_count}`（`in_sources` 由 sources.json 判定）。
+  - 发布台左侧栏（内容库头部与列表之间）新增 `#targets-panel`「发布目标」面板：摘要「主频道 + N 个新频道 · 每帖同时发 X 个频道（额度按频道次数折算）」，逐行展示主频道与已创建频道（名称/频道号/来源✓或来源未接入/启用停用按钮/打开链接）。
+  - 面板随 `/api/state` 每 5 秒轮询刷新；停用/启用直接调 `POST /api/guild/targets/<gn>/enabled` 后刷新状态（弹窗打开时同步刷新弹窗列表）；样式新增 `.targets-panel` 等类并登记 UI 规范。
+- **验证**：临时插入测试目标 `pdUITEST1` 后 Playwright 打开首页：面板显示 2 行（主频道 + 测试频道），摘要正确显示「每帖同时发 2 个频道」，点停用/启用后摘要变 1/2 且按钮文字切换，无 JS 报错；测试行已删除。发布台已重启。
+- **备份**：`qq_feed/{web.py,static/index.html,static/app.js,static/style.css}.bak_targetpanel`。

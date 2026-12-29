@@ -1629,6 +1629,32 @@ class App:
             except Exception:
                 log.exception("读取逾期未发布帖子失败")
                 od_list = []
+            try:
+                tg_main = tmod.main_target(self.cfg)
+                tg_extra = tmod.all_extra_targets(db)
+                try:
+                    src_ids = {str(x.get("id") or "") for x in srcmod.list_all(self.cfg)}
+                except Exception:
+                    src_ids = set()
+                for t in tg_extra:
+                    t["in_sources"] = f"qq_{t.get('guild_number')}" in src_ids
+                tg_info = {
+                    "main": tg_main,
+                    "extra": [{
+                        "guild_number": t.get("guild_number"),
+                        "guild_id": t.get("guild_id") or "",
+                        "name": t.get("name") or t.get("guild_number"),
+                        "share_url": t.get("share_url") or "",
+                        "owner_uin": t.get("owner_uin") or "",
+                        "enabled": bool(t.get("enabled")),
+                        "in_sources": bool(t.get("in_sources")),
+                        "created_at": t.get("created_at") or "",
+                    } for t in tg_extra],
+                    "target_count": tmod.active_target_count(self.cfg, db),
+                }
+            except Exception:
+                log.exception("读取发布目标概况失败")
+                tg_info = {"main": tmod.main_target(self.cfg), "extra": [], "target_count": 1}
             return {
                 "ok": True,
                 "paused": self.paused,
@@ -1662,6 +1688,7 @@ class App:
                 "overdue_posts": od_list,
                 "overdue_count": len(od_list),
                 "overdue_grace_seconds": OVERDUE_GRACE_SECONDS,
+                "publish_targets": tg_info,
             }
         finally:
             db.close()

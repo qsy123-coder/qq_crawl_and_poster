@@ -248,6 +248,7 @@
 | `.guild-form` / `.guild-type-row` / `.guild-radio` / `.guild-desc` / `.guild-msg` | 发布台「创建 QQ 频道」弹窗表单（复用 `.modal-card.wide` / `.field` / `.form-row`） |
 | `.guild-targets-wrap` / `.guild-targets-head` / `.guild-targets` / `.guild-target-row` / `.guild-target-empty` / `.guild-msg-sub` | 创建频道弹窗里的已创建频道（附加发布目标）列表与启停按钮 |
 | `.target-list` / `.target-row` / `.tr-name` / `.tr-gn` / `.tr-status`（`.published` `.failed` `.skipped`） / `.tr-err` | 帖子详情里的多目标发布状态 |
+| `.targets-panel` / `.targets-panel-head` / `.targets-panel-title` / `.targets-summary` / `.targets-list` / `.target-empty` / `.tp-tag`（`.ok` `.warn`） / `.tp-toggle` | 发布台侧栏「发布目标」面板（主频道 + 已创建频道、来源接入标记、启停开关、当前每帖发布频道数） |
 
 ### 5.9 群/账号头像
 
