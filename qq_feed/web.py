@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
 import json
@@ -42,6 +43,7 @@ from tg_feed import web as tgweb
 from tg_feed import scheduler as tgsched
 from tg_feed import remote_sync as tgremote
 from . import violation as violmod
+from . import guild_create as guildcreatemod
 
 log = logging.getLogger("qq_feed.web")
 
@@ -1708,6 +1710,33 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 db.close()
             return self._send(200, {"ok": True, **r})
+        if path == "/api/guild/create":
+            uin = str(body.get("uin") or "").strip()
+            name = str(body.get("name") or "").strip()
+            desc = str(body.get("desc") or body.get("description") or "").strip()
+            gtype = 2 if str(body.get("type") or "1").strip() == "2" else 1
+            acc = self.app.accounts.get(uin)
+            if not acc:
+                return self._err(404, f"未知账号 {uin}")
+            if not name:
+                return self._err(400, "缺少频道名称")
+            avatar_bytes = None
+            avatar_ext = ".png"
+            avatar_url = str(body.get("avatar") or "")
+            if avatar_url:
+                m = re.match(r"^data:image/(png|jpe?g|gif);base64,(.+)$", avatar_url, re.S)
+                if not m:
+                    return self._err(400, "头像仅支持 jpg/png/gif")
+                try:
+                    avatar_bytes = base64.b64decode(m.group(2))
+                except Exception:
+                    return self._err(400, "头像数据解析失败")
+                if not avatar_bytes or len(avatar_bytes) > 8 * 1024 * 1024:
+                    return self._err(400, "头像文件过大（最多 8MB）")
+                avatar_ext = ".jpg" if m.group(1).lower() in ("jpeg", "jpg") else "." + m.group(1).lower()
+            r = guildcreatemod.create_guild(self.app, acc, name, desc, gtype=gtype,
+                                            avatar_bytes=avatar_bytes, avatar_ext=avatar_ext)
+            return self._send(200 if r.get("ok") else 400, r)
         if path == "/api/publish/inventory":
             db = self.app.db()
             try:

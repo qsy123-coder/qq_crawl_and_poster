@@ -1191,6 +1191,22 @@ select.input { cursor: pointer; }
 }
 .icon-btn:hover { background: var(--sage-25); }
 
+/* 创建 QQ 频道弹窗 */
+.guild-form { display: flex; flex-direction: column; gap: 12px; text-align: left; }
+.guild-type-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.guild-radio {
+  display: flex; align-items: flex-start; gap: 8px; flex: 1 1 240px;
+  padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 12px;
+  background: var(--linen); cursor: pointer; font-size: 12.5px; color: var(--bark-70);
+}
+.guild-radio input { margin-top: 3px; }
+.guild-radio b { color: var(--bark); }
+.guild-desc { min-height: 76px; resize: vertical; font: inherit; }
+.guild-msg { font-size: 13px; color: var(--bark-70); min-height: 18px; }
+.guild-msg.err { color: var(--danger-ink); }
+.guild-msg.ok { color: var(--ok); }
+.guild-msg a { color: var(--lake); }
+
 /* 账号面板 */
 .acct-add {
   display: grid;

@@ -38,6 +38,7 @@
 
   <div class="topbar-actions">
     <button id="btn-accounts" class="btn ghost" title="账号管理 / 扫码登录">账号</button>
+    <button id="btn-create-guild" class="btn ghost" title="用已登录账号创建 QQ 频道">创建频道</button>
     <div class="menu-wrap">
       <button id="btn-tools" class="btn ghost" aria-haspopup="true" aria-expanded="false" title="检测登录态、同步 feed id">
         工具 <span class="caret" aria-hidden="true">▾</span>
@@ -231,6 +232,43 @@
     </div>
     <div id="sources-list" class="acct-list src-list"></div>
     <p class="note">拉取结果进入「待审核」；删除来源不会删除已抓取的历史帖子。</p>
+  </div>
+</div>
+
+<div id="guild-modal" class="modal hidden">
+  <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="guild-title">
+    <div class="modal-head">
+      <h2 id="guild-title">创建 QQ 频道</h2>
+      <button id="guild-close" class="icon-btn" title="关闭">×</button>
+    </div>
+    <div class="guild-form">
+      <label class="field"><span>使用账号</span>
+        <select id="guild-uin" class="input"></select>
+      </label>
+      <div class="field">
+        <span>频道类型</span>
+        <div class="guild-type-row">
+          <label class="guild-radio"><input type="radio" name="guild-type" value="1" checked><span><b>公开</b> · 内容可公开展示，支持更多成员加入</span></label>
+          <label class="guild-radio"><input type="radio" name="guild-type" value="2"><span><b>私密</b> · 内容仅成员可见，通过成员邀请加入</span></label>
+        </div>
+      </div>
+      <label class="field"><span>头像（可选，jpg/png/gif；不选自动生成默认头像）</span>
+        <input id="guild-avatar" class="input" type="file" accept="image/jpeg,image/png,image/gif">
+      </label>
+      <label class="field"><span>频道名称（1-15 字）</span>
+        <input id="guild-name" class="input" maxlength="15" placeholder="1-15个字">
+      </label>
+      <label class="field"><span>频道简介（10-300 字）</span>
+        <textarea id="guild-desc" class="input guild-desc" rows="3" maxlength="300" placeholder="介绍下你的频道，10-300个字"></textarea>
+      </label>
+      <div id="guild-msg" class="guild-msg"></div>
+      <div class="form-row">
+        <button id="guild-submit" class="btn primary" type="button">创建频道</button>
+        <button id="guild-cancel" class="btn ghost" type="button">关闭</button>
+        <span class="sp"></span>
+        <span class="hint">会用所选账号的浏览器自动操作 pd.qq.com，约 30–90 秒</span>
+      </div>
+    </div>
   </div>
 </div>
 

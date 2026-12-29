@@ -1711,6 +1711,98 @@ async function syncRemote() {
   } catch (e) { toast('同步失败：' + e.message, true); }
 }
 
+/* ---------------- 创建 QQ 频道 ---------------- */
+function qqTextWeight(s) {
+  let n = 0;
+  for (const ch of String(s || '')) {
+    const c = ch.codePointAt(0);
+    n += (c >= 32 && c <= 126) ? 0.5 : 1;
+  }
+  return n;
+}
+
+function readFileDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result || ''));
+    fr.onerror = () => reject(new Error('读取头像文件失败'));
+    fr.readAsDataURL(file);
+  });
+}
+
+function setGuildMsg(text, cls) {
+  const el = $('#guild-msg');
+  if (!el) return;
+  el.textContent = text || '';
+  el.className = 'guild-msg' + (cls ? ' ' + cls : '');
+}
+
+function openGuildCreate() {
+  const sel = $('#guild-uin');
+  const rows = accounts().filter(a => a.enabled && a.login_ok !== false);
+  const fallback = rows.length ? rows : accounts().filter(a => a.enabled);
+  sel.innerHTML = fallback.map(a =>
+    `<option value="${esc(a.uin)}">${esc(a.name && a.name !== a.uin ? a.name + '（' + a.uin + '）' : a.uin)}${a.login_ok === true ? '' : ' · 未登录'}</option>`
+  ).join('');
+  if (S.account && fallback.some(a => a.uin === S.account)) sel.value = S.account;
+  $('#guild-avatar').value = '';
+  $('#guild-name').value = '';
+  $('#guild-desc').value = '';
+  const r1 = document.querySelector('input[name="guild-type"][value="1"]');
+  if (r1) r1.checked = true;
+  setGuildMsg(fallback.length ? '' : '没有可用账号，请先在「账号」里添加并扫码', fallback.length ? '' : 'err');
+  $('#guild-modal').classList.remove('hidden');
+  $('#guild-name').focus();
+}
+
+function closeGuildCreate() {
+  $('#guild-modal').classList.add('hidden');
+}
+
+async function submitGuildCreate() {
+  const btn = $('#guild-submit');
+  if (!btn || btn.disabled) return;
+  const uin = ($('#guild-uin') && $('#guild-uin').value) || '';
+  const name = (($('#guild-name') && $('#guild-name').value) || '').trim();
+  const desc = (($('#guild-desc') && $('#guild-desc').value) || '').trim();
+  const typeEl = document.querySelector('input[name="guild-type"]:checked');
+  const gtype = typeEl ? +typeEl.value : 1;
+  const file = ($('#guild-avatar') && $('#guild-avatar').files && $('#guild-avatar').files[0]) || null;
+  if (!uin) return setGuildMsg('没有可用账号，请先在「账号」里添加并扫码', 'err');
+  if (!name) return setGuildMsg('请填写频道名称', 'err');
+  if (qqTextWeight(name) > 15) return setGuildMsg('频道名称最多 15 个字（英文按 0.5 计）', 'err');
+  if (qqTextWeight(desc) < 10) return setGuildMsg('频道简介至少 10 个字', 'err');
+  if (qqTextWeight(desc) > 300) return setGuildMsg('频道简介最多 300 个字', 'err');
+  let avatar = '';
+  if (file) {
+    if (file.size > 5 * 1024 * 1024) return setGuildMsg('头像图片最多 5MB', 'err');
+    try { avatar = await readFileDataURL(file); }
+    catch (e) { return setGuildMsg(e.message, 'err'); }
+  }
+  btn.disabled = true;
+  const oldText = btn.textContent;
+  btn.textContent = '创建中…';
+  setGuildMsg('正在打开浏览器并创建频道（约 30–90 秒），请不要重复点击…');
+  try {
+    const r = await api('/api/guild/create', {
+      method: 'POST',
+      body: JSON.stringify({ uin, name, desc, type: gtype, avatar }),
+    });
+    const msg = $('#guild-msg');
+    msg.className = 'guild-msg ok';
+    msg.innerHTML = `创建成功：<b>${esc(r.name || name)}</b>（频道号 ${esc(r.guild_number || '-')}）` +
+      (r.share_url ? ` · <a href="${esc(r.share_url)}" target="_blank" rel="noreferrer">打开频道</a>` : '');
+    toast(`频道创建成功：${r.guild_number || r.guild_id || name}`);
+    loadState();
+  } catch (e) {
+    setGuildMsg('创建失败：' + e.message, 'err');
+    toast('创建频道失败：' + e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = oldText;
+  }
+}
+
 /* ---------------- 多账号 / 扫码登录 ---------------- */
 const QR = { timer: null, lastTs: 0, done: false, uin: '', name: '' };
 
@@ -2345,6 +2437,11 @@ function bindTop() {
     }
     openAccounts();
   };
+  $('#btn-create-guild').onclick = openGuildCreate;
+  $('#guild-close').onclick = closeGuildCreate;
+  $('#guild-cancel').onclick = closeGuildCreate;
+  $('#guild-modal').onclick = (e) => { if (e.target.id === 'guild-modal') closeGuildCreate(); };
+  $('#guild-submit').onclick = submitGuildCreate;
 
   $('#btn-tools').onclick = (e) => {
     e.stopPropagation();
@@ -2409,6 +2506,7 @@ function bindTop() {
     if (e.key === 'Escape') {
       closeMenus();
       if (!$('#acct-modal').classList.contains('hidden')) $('#acct-modal').classList.add('hidden');
+      if (!$('#guild-modal').classList.contains('hidden')) closeGuildCreate();
       if (!$('#qr-modal').classList.contains('hidden')) closeQrLogin();
     }
     if ($('#lightbox').classList.contains('hidden')) return;

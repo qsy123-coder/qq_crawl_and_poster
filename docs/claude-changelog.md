@@ -1178,3 +1178,13 @@
   - `qq_feed/static/index.html` 侧栏「一键排期」旁新增「一键放回已通过」按钮 `#btn-requeue`；`app.js` 新增 `requeueOverdue()`（确认弹窗、toast 回报放回条数/清除违规条数、刷新状态和列表）。
 - **验证**：临时库副本执行 `requeue_overdue_posts`：`requeued=121, cleared_violation=121`，状态变为 approved=178，`Planner._main_pool_candidates()` 可选候选从 0 恢复到 120 条；重启发布台后 Playwright 确认按钮可见、切到「已通过」仍可见、无 JS 报错。
 - **备份**：`qq_feed/web.py.bak_requeue`、`qq_feed/static/app.js.bak_requeue`、`qq_feed/static/index.html.bak_requeue`。
+
+### 11.10.57 发布台新增「创建 QQ 频道」功能（2026-12-29）
+
+- **需求**：在当前发布台直接创建 QQ 频道。
+- **实现**：
+  - 新增 `qq_feed/guild_create.py`：用所选发布账号的已登录浏览器 profile（同一把账号锁，headless/offscreen 跟随配置）打开 `pd.qq.com` → 点「创建」→ 选公开(1)/私密(2) → 下一步 → 上传头像（自动点裁剪弹窗「提交」，走 `guild_avatar_upload_pre` 拿 key）→ 填名称/简介 → 点「立即创建」；监听 `trpc.group_pro.guild_create.CreateGuildService/CreateGuild` 响应，返回 `guild_id / guild_number（base64 解码成 pd…）/ share_url`；失败时提取 `tipMsg/sec_ret.str_prompt/text_prompt` 等错误信息。无头像时用 PIL 生成 512×512 默认头像。
+  - `qq_feed/web.py` 新增 `POST /api/guild/create {uin, name, desc, type, avatar(dataURL 可选)}`（头像 jpg/png/gif，≤8MB，base64 解码后写临时文件）。
+  - 发布台顶栏新增「创建频道」按钮 + `#guild-modal` 弹窗（账号下拉、公开/私密、头像文件、名称 1-15 字、简介 10-300 字、校验提示与结果链接），`app.js` 新增 `openGuildCreate/closeGuildCreate/submitGuildCreate`（长度按 QQ 口径：ASCII 0.5、其它 1）。
+- **实测**：用 217 账号调用 `POST /api/guild/create` 6.6s 成功创建测试频道（`guild_id=612827694101954534`，`guild_number` 解码为 `pd80373396`）；随后通过 `DeleteGuild` 接口（retcode=0）删除了该测试频道。Playwright 验证弹窗打开、账号下拉、简介长度校验、Esc 关闭均正常，无 JS 报错。
+- **备份**：`qq_feed/{web.py,static/index.html,static/app.js,static/style.css}.bak_guildcreate`、`docs/ui-design-system.md.bak_guildcreate`。
