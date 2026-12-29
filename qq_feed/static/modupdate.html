@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MOD 更新群发 · QQ频道发布台</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <div class="brand-text">
+      <h1>QQ频道发布台</h1>
+      <span>MOD 更新群发</span>
+    </div>
+  </div>
+  <nav class="topnav" aria-label="主导航">
+    <a class="nav-item" href="/">发布台</a>
+    <a class="nav-item" href="/expand">频道扩展</a>
+    <a class="nav-item" href="/merged">合并记录</a>
+    <a class="nav-item" href="/traffic">引流配置</a>
+    <a class="nav-item" href="/tg">TG搬运</a>
+    <a class="nav-item active" href="/modupdate">MOD更新</a>
+  </nav>
+  <div class="topbar-status">
+    <span class="status-pill" title="合并消息节点发送者">发布 <b>2175075194</b></span>
+    <span class="status-pill" title="合并消息发送后 @全体成员">群主 <b>3372543343</b></span>
+    <span class="status-pill">图片 <b id="pillImages">0</b></span>
+    <span class="status-pill">已选群 <b id="pillSel">0</b></span>
+  </div>
+  <div class="topbar-actions">
+    <button class="btn ghost small" id="btnRefresh" title="重新读取批次、群列表与发送状态">刷新</button>
+  </div>
+</header>
+
+<main class="layout">
+  <aside class="sidebar">
+    <div class="sidebar-head">
+      <div class="sidebar-title">
+        <h2>每日批次</h2>
+        <div class="content-actions">
+          <button class="btn primary small" id="btnUploadZip">上传 zip</button>
+          <button class="btn ghost small" id="btnUploadImages">上传图片</button>
+        </div>
+      </div>
+      <input type="file" id="zipFile" class="hidden" accept=".zip,application/zip">
+      <input type="file" id="imgFiles" class="hidden" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" multiple>
+      <div class="hint" id="uploadHint">选择 wave-mod「每日更新」导出的 每日更新-YYYY.M.D.zip（分享卡片 PNG，带二维码）</div>
+    </div>
+    <div class="list" id="batchList"></div>
+    <div class="mu-side-note">
+      <div class="note">流程：管理员 2175075194 在选中群发一条合并消息（每张二维码图一个节点），随后群主 3372543343 在每个群紧跟 @全体成员。同日期同群已成功的默认跳过。</div>
+    </div>
+  </aside>
+
+  <div class="resizer" id="resizer" title="拖动调整宽度，双击复位"></div>
+
+  <section class="detail">
+    <div class="detail-inner">
+      <div class="detail-scroll">
+        <div class="post">
+          <div class="post-head">
+            <div class="post-badges">
+              <span class="blob-badge st-published" id="batchDateBadge">未选择批次</span>
+              <span class="badge" id="batchSrcBadge"></span>
+            </div>
+            <h2 class="post-title">MOD 每日更新群发</h2>
+            <div class="post-meta"><span>合并消息节点数 = 图片张数；每个节点发送者显示为 2175075194</span></div>
+          </div>
+
+          <div class="card-block">
+            <div class="card-head">
+              <h3>二维码预览图</h3>
+              <span class="card-hint" id="imgCountHint">0 张 · 按文件名自然顺序</span>
+            </div>
+            <div class="mu-thumbs" id="thumbs"></div>
+            <div class="mu-empty hidden" id="imgEmpty">还没有图片，先在左侧上传当天的 zip</div>
+          </div>
+
+          <div class="card-block">
+            <div class="card-head">
+              <h3>目标群</h3>
+              <span class="card-hint" id="groupHint">读取中…</span>
+            </div>
+            <div class="form-row">
+              <input class="input w-260" id="groupSearch" placeholder="搜索群号 / 群名">
+              <button class="btn ghost small" id="btnRefreshGroups" title="依次切换 337 和 217 拉取完整群列表">刷新群列表</button>
+              <button class="btn ghost small" id="btnSelTest" title="勾选名称包含 test1 / test2 的测试群">选中测试群</button>
+              <button class="btn ghost small" id="btnSelAll">全选</button>
+              <button class="btn ghost small" id="btnSelNone">清空</button>
+              <span class="hint" id="selHint"></span>
+            </div>
+            <div class="row-list mu-groups" id="groupList"></div>
+          </div>
+
+          <div class="card-block">
+            <div class="card-head">
+              <h3>发布</h3>
+              <span class="card-hint" id="runHint">待命</span>
+            </div>
+            <div class="form-row">
+              <label class="check-row"><input type="checkbox" id="forceResend"> 强制重发已成功的群</label>
+              <button class="btn primary" id="btnStart">开始发布</button>
+              <button class="btn ghost hidden" id="btnRetryAt" title="只给卡片已成功但 @全体 失败的群补发 @全体成员">重试 @全体</button>
+            </div>
+            <div class="mu-progress hidden" id="runBox">
+              <progress class="mu-progress-raw" id="runProgress" value="0" max="1"></progress>
+              <div class="hint" id="runText"></div>
+            </div>
+            <div class="mu-results" id="runResults"></div>
+          </div>
+
+          <div class="card-block">
+            <div class="card-head">
+              <h3>投递历史</h3>
+              <span class="card-hint">最近 100 条 · 按日期倒序</span>
+            </div>
+            <div class="tbl-wrap">
+              <table class="tbl" id="histTable">
+                <thead>
+                  <tr><th>日期</th><th>群</th><th>状态</th><th>合并消息 ID</th><th>@全体 ID</th><th>完成时间</th><th>备注</th></tr>
+                </thead>
+                <tbody id="histBody"></tbody>
+              </table>
+            </div>
+            <div class="mu-empty hidden" id="histEmpty">暂无投递记录</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="m-toast" id="toast"></div>
+<script src="/modupdate.js"></script>
+</body>
+</html>

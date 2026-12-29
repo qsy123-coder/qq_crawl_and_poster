@@ -240,3 +240,15 @@ tg:
       更多福利与合集：https://soramy.com/?start=cosplay_group_pin
       每日更新 Cosplay美少女、3D同人、二次元涩涩、galgame CG、AI酒馆福利，欢迎在评论区交流～
     delay_seconds: 4
+
+# MOD 每日更新群发（/modupdate）：217 发合并消息，337 群主 @全体成员
+mod_update:
+  sender_uin: "2175075194"
+  owner_uin: "3372543343"
+  groups_source_uin: "3372543343"
+  at_all_text: " 今日 MOD 更新"
+  interval_seconds: 3
+  max_node_kb: 1400
+  media_dir: "data/media/modupdate"
+  test_groups: ["test1", "test2"]
+  require_packet: true

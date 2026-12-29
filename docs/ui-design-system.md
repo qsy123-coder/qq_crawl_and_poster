@@ -412,3 +412,19 @@
 - 页面骨架改为固定工作台：`body`（非 `body.page`）+ 公共 `.topbar` + 顶部状态条 `.tg-strip` + `<main class="layout tg-layout">`（`.sidebar` + `.resizer` + `.detail`），整页不滚动，仅左侧 `.list` 与右侧 `.detail-scroll` 内部滚动。
 - 新增类：`.tg-strip`（顶部状态条；`.spacer` 右侧留白）、`.tg-strip-note`（镜像说明）、`.badge.lake`（下一条排期信息药丸）、`.tg-row-btn`（来源列表可点击行）、`.tg-right-empty`（右侧空态提示）。
 - 左侧 `.segmented.cols-5` 页签：待审 / 今日已发 / 排期 / 来源 / 健康；右侧复用 `.post-head`、`.card-block`、`.stat-grid`、`.kv`、`.tg-media-grid`、`.tg-dash-log`。
+
+---
+
+## 13. MOD 更新群发 `/modupdate`
+
+- 页面：`body` + 公共顶栏 + `<main class="layout">`（`.sidebar` 批次列表与上传入口 + `.resizer` + `.detail` / `.detail-inner` / `.detail-scroll` / `.post` / `.card-block`），顶栏最后追加 `<a class="nav-item" href="/modupdate">MOD更新</a>`（六个页面一致）。
+- 新增类：
+  - `.mu-side-note`：左栏底部流程说明区。
+  - `.mu-batch`：侧栏日期批次卡片（复用 `.card` / `.thumb` / `.card-body`，`.active` 高亮当前批次）。
+  - `.mu-empty`：空态提示（复用 `.m-empty` 语义，作为 /modupdate 专用类）。
+  - `.mu-thumbs` / `.mu-thumb` / `.mu-thumb-img` / `.mu-thumb-meta` / `.mu-thumb-sub`：二维码预览图网格与序号/文件名/尺寸信息。
+  - `.mu-groups` / `.mu-group` / `.mu-group-main` / `.mu-group-side`：目标群勾选列表（复用 `.row-item` / `.g-ava` / `.gid` / `.gcnt` / `.tp-tag` / `.badge`），`.mu-group .tp-tag.bad` 表示管理员不在群。
+  - `.mu-progress` / `.mu-progress-raw`：发布进度条（原生 `<progress>`）。
+  - `.mu-results` / `.mu-res`：本次运行逐群结果（`.ok` / `.bad` 语义色）。
+- 投递历史复用 `.tbl-wrap` / `.tbl`；确认框使用浏览器 `confirm()`，不新增弹窗样式。
+- 规则不变：不写 `<style>`、不写 `style="..."`；仅拖拽条沿用既有 `--side-w` CSS 变量写法。
