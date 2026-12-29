@@ -126,16 +126,20 @@ class LoginSession:
     def _run(self) -> None:
         pw = ctx = None
         ok = False
+        t0 = time.time()
         try:
             hp = bool((self.cfg.get("browser") or {}).get("headless_publish", False))
+            # force 重新登录时不需要先注入旧 cookie（随后就清掉了）；扫码页
+            # 也不需要 slow_mo，每步省几十毫秒。
             pw, ctx = browsemod.launch(
                 self.cfg, headless=hp, offscreen=not hp,
                 profile_dir=self.account.get("profile_dir") or None,
                 uin=self.account.get("uin") or "",
-                proxy=self.account.get("proxy") or "")
+                proxy=self.account.get("proxy") or "",
+                restore=not self._force, slow_mo=0)
             if self._force:
                 # 续期票据必须重新走一遍 QQ 登录：清掉旧 cookie（含注入的
-                # 落盘 cookie）和页面 localStorage/sessionStorage，再刷新。
+                # 落盘 cookie）和页面 localStorage/sessionStorage。
                 self.message = "正在清除旧票据并打开扫码页…"
                 try:
                     ctx.clear_cookies()
@@ -143,37 +147,62 @@ class LoginSession:
                              self.account.get("uin") or "")
                 except Exception:
                     log.warning("清除旧 cookie 失败", exc_info=True)
+                try:
+                    # 页面脚本执行前清空本地存储：首页只加载一次，不再 reload
+                    ctx.add_init_script(
+                        "try { if (location.hostname.indexOf('qq.com') >= 0) {"
+                        " localStorage.clear(); sessionStorage.clear(); } }"
+                        " catch (e) {}")
+                except Exception:
+                    log.warning("注入清本地存储脚本失败", exc_info=True)
             page = browsemod.first_page(ctx)
             page.goto(browsemod.HOME, wait_until="domcontentloaded", timeout=60_000)
-            page.wait_for_timeout(3000)
-            if self._force:
-                try:
-                    page.evaluate(
-                        "() => { try { localStorage.clear(); sessionStorage.clear(); }"
-                        " catch(e) {} }")
-                    page.reload(wait_until="domcontentloaded", timeout=60_000)
-                    page.wait_for_timeout(2500)
-                except Exception:
-                    log.warning("清理登录页本地存储/刷新失败", exc_info=True)
+            t_page = time.time()
             self.state = "waiting"
             self.message = "正在获取二维码…"
 
-            if not self._force and self._logged(ctx, page):
+            opened: list = []
+            ctx.on("page", lambda p: opened.append(p))
+
+            # 轮询等首页水合：出现登录按钮就点；已是登录态就直接结束。
+            # 不再固定 sleep 3s + reload + 2.5s。
+            clicked = False
+            wait_until = time.time() + 10.0
+            while time.time() < wait_until:
+                if not self._force and self._logged(ctx, page):
+                    ok = True
+                    self.message = "已是登录态，无需扫码"
+                    return
+                for sel in ("button:has-text('登录')", ".app-login__button", "text=登录"):
+                    try:
+                        loc = page.locator(sel)
+                        if loc.count() and loc.first.is_visible():
+                            loc.first.click()
+                            clicked = True
+                            break
+                    except Exception:
+                        pass
+                if clicked:
+                    break
+                page.wait_for_timeout(150)
+            if not clicked and not self._force and self._logged(ctx, page):
                 ok = True
                 self.message = "已是登录态，无需扫码"
                 return
 
-            opened: list = []
-            ctx.on("page", lambda p: opened.append(p))
-            for sel in ("button:has-text('登录')", ".app-login__button", "text=登录"):
-                loc = page.locator(sel)
-                try:
-                    if loc.count() and loc.first.is_visible():
-                        loc.first.click()
+            # 点登录后有的环境新开 tab、有的在当前页弹 ptlogin iframe：谁先出现用谁
+            if clicked:
+                end = time.time() + 2.0
+                while time.time() < end:
+                    if opened:
+                        page = opened[-1]
                         break
-                except Exception:
-                    pass
-            page.wait_for_timeout(2500)
+                    try:
+                        if any(qrmod.is_ptlogin(f) for f in page.frames):
+                            break
+                    except Exception:
+                        break
+                    page.wait_for_timeout(100)
             if opened:
                 page = opened[-1]
                 try:
@@ -182,22 +211,33 @@ class LoginSession:
                     pass
 
             self._set_qr(page)
+            t_qr = time.time()
+            log.info("扫码登录：启动+打开页面 %.1fs，获取二维码 %.1fs",
+                     t_page - t0, t_qr - t_page)
             self.message = "等待扫码…"
             last_qr = time.time()
             while not self._stop.is_set() and time.time() < self.deadline:
                 if self._logged(ctx, page):
                     ok = True
                     break
-                if time.time() - last_qr >= QR_REFRESH:
+                now = time.time()
+                if self.qr_bytes is None and now - last_qr >= 2.0:
+                    # 首屏没截到码时快速重试，不必等 45s 刷新周期
+                    try:
+                        self._set_qr(page)
+                    except Exception:
+                        log.debug("重截二维码失败", exc_info=True)
+                    last_qr = now
+                elif now - last_qr >= QR_REFRESH:
                     try:
                         # 超过 100s 没换码，说明该刷新了：点一下让 ptlogin 重新下发
-                        if self.qr_src_ts and time.time() - self.qr_src_ts > 100:
+                        if self.qr_src_ts and now - self.qr_src_ts > 100:
                             qrmod.refresh(page)
                             page.wait_for_timeout(1500)
                         self._set_qr(page)
                     except Exception:
                         log.debug("重截二维码失败", exc_info=True)
-                    last_qr = time.time()
+                    last_qr = now
                 time.sleep(POLL)
 
             if ok:

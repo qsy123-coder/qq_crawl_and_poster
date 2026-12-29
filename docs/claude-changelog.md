@@ -1120,3 +1120,14 @@
 - 用户要求停止频道扩展所有发布任务：`POST /api/expand/control {"enabled":false,"paused":true}`、`POST /api/expand/schedule/save {"enabled":false}`；当时 job332 正在发布（337→180ig104sl，草稿清理卡住），用 `browser._kill_profile_chrome(data/profile_3372543343)` 结束发布浏览器（10 个 chrome 进程），job332 回到 scheduled/retry；随后 `POST /api/expand/schedule/clear` 删除全部 186 条 scheduled。
 - 当前状态：`expand_enabled=0`, `expand_paused=1`, `expand_schedule.enabled=false`，`expand_jobs` 仅剩 published 17 + failed 2（job333 历史违规失败），scheduled=0、publishing=0；主频道发布台与合并排期不受影响。恢复：在 `/expand` 打开扩展并重新点「一键排期」。
 
+
+### 11.10.51 扫码登录二维码出图提速（2026-12-29）
+
+- **现象**：发布台账号「扫码」要 ~39s 才出二维码（14:06:22 启动浏览器，14:07:01 才截到码）。
+- **根因**：`qr.capture` 对 ptlogin2 iframe 内 `#qrlogin_img` 调 `el.screenshot()`，跨域 iframe 的字体加载事件经常不回调，Playwright 卡在 `waiting for fonts to load` 实测 25.6s；其余固定 sleep（3s + reload + 2.5s + 2.5s + capture 2.5s）再占 ~13s。
+- **修复**：
+  - `qq_feed/qr.py`：优先在 iframe 内用 canvas `toDataURL` 直接导出二维码原图 PNG（~10ms，123×123，比 87×87 截图更清晰）；失败退回 `page.screenshot(clip=box)`（~40ms）；等 iframe/图片加载改为轮询（不再固定睡 2.5s），全程禁用 `el.screenshot()`。
+  - `qq_feed/login_session.py`：force 模式启动时不再先注入旧 cookie；用 `ctx.add_init_script` 在页面脚本前清空 localStorage，首页只加载一次（去掉 reload）；登录按钮改为轮询，出现即点；二维码首屏失败 2s 后快速重试；日志新增「启动+打开页面 / 获取二维码」分段耗时。
+  - `qq_feed/browser.py`：`launch()` 新增 `restore`（是否注入落盘 cookie）与 `slow_mo` 参数，登录会话传 `restore=not force, slow_mo=0`。
+- **实测**：同一 profile 副本 + 代理 17891 走 `LoginSession(force=True)`，二维码出图从 **39s → 3.7s**，PNG 123×123 正常可扫；发布台已重启加载新代码。单测仅 `test_napcat_qr` 3 项因当前 QQ 进程在线状态失败（与本次改动无关）。
+- **备份**：`qq_feed/qr.py.bak_qr_fast`、`qq_feed/login_session.py.bak_qr_fast`、`qq_feed/browser.py.bak_qr_fast`。

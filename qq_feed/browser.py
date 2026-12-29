@@ -177,7 +177,8 @@ def probe_egress(ctx: BrowserContext, timeout_ms: int = 8000) -> tuple[str, str]
 def launch(cfg: dict, headless: bool | None = None,
            profile_dir: str | Path | None = None,
            offscreen: bool = False, uin: str = "", proxy: str = "",
-           use_fp: bool | None = None) -> tuple[Playwright, BrowserContext]:
+           use_fp: bool | None = None, restore: bool = True,
+           slow_mo: int | None = None) -> tuple[Playwright, BrowserContext]:
     """profile_dir 缺省用 browser.profile_dir；多账号时传各自的目录。
 
     offscreen=True 时用「有头但窗口挪到屏幕外」的模式：pd.qq.com 的
@@ -224,7 +225,7 @@ def launch(cfg: dict, headless: bool | None = None,
                 user_data_dir=str(profile),
                 channel=bcfg.get("channel") or "chrome",
                 headless=bcfg.get("headless", False) if headless is None else headless,
-                slow_mo=bcfg.get("slow_mo_ms", 0),
+                slow_mo=bcfg.get("slow_mo_ms", 0) if slow_mo is None else int(slow_mo),
                 locale="zh-CN",
                 timezone_id="Asia/Shanghai",
                 viewport=bcfg.get("viewport") or {"width": 1440, "height": 900},
@@ -276,7 +277,7 @@ def launch(cfg: dict, headless: bool | None = None,
             except Exception:
                 log.warning("注入指纹脚本失败（%s）", key, exc_info=True)
         ctx.set_default_timeout(30_000)
-        if key:
+        if key and restore:
             restore_auth(ctx, key)
         return pw, ctx
     raise last_err  # pragma: no cover
