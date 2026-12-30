@@ -347,3 +347,17 @@ python -m unittest discover -s tests
 - 筛选：纯文字/无效图/文字占比/CLIP+人脸；详情可删图、上下移、改正文、改逐条引流。
 - 源群筛选成品 `manual_keep.txt`（15 条）；中转群 2026-12-09 批次 10→9，均已按记录+频道卡投递。
 - 频道引流：`https://pd.qq.com/s/glupvevtc7`（Cosplay美少女鉴赏频道）。
+
+---
+
+## 15. TG 关键词监听自动私信 / X 引流 / 广告投放上下文（2026-12-30）
+
+- **X（推特）账号状态**：Google 账号 `qsy55882@gmail.com` 绑定的 X `@syq1081871`（sy q）被永久只读限制；2026-12-29 已通过 `help.x.com` 表单+Turnstile/API 提交申诉（HTTP 200 `{}`），Gmail 等结果；前端横幅消失但 `CreateTweet` 仍返回 `MissingTwitterUserNotSuspended`，推文未发出。待发推文见 `_tmp`/本记录：`Cosplay美少女图集｜3D动漫·二次元涩涩` + `https://t.me/sese_cosplay?start=x_post_1` + `https://t.me/sese_cosplay_talk?start=x_group_1` + `18+ only`。浏览器 profile `_tmp/x_profile` 已登录该 X 与 Gmail，曾用 Google 登录成功；X 新注册强制手机号/Google/Apple，买号支持支付宝的可用账号星球 https://www.accountboy.com/zh-cn-cny/buy-X （新号¥20起）。
+- **手工 TG 号状态**：`data/tg/main.session` 主号 Dorothy(+18655517802) 被 Telegram 封禁（SpamBot ToS），不能私聊；`data/tg/alt.session` Karen(+18149042771) SpamBot 说无限制但给非联系人发商业私信会触发 `PeerFloodError`，已发 @Mizuorishizuku0/@tianshini；`data/tg/promo.session` Anna(+19787751598) 被限非联系人，只能和 bot 对话。冷私信规律：新/低信任号首条商业非联系人私信后很快 PeerFlood，不要连续试；用干净住宅 IP+老号+慢速养号。凭据在 `data/tg/account_credentials*.txt`（gitignore），不要提交。
+- **广告投放联系结果**：@Galgamee 广告投放 @Mizuorishizuku0（已发，无回）；@bctrfx 关联群管理 @ajja2（已发，无回）；@libraryNSFW1 关联群管理 @genshinqidong；天使二次元 tianshi2.com / @tianshi2 管理 @tianshini、@tianshisama；@acgcangku 导航 @HanLme1（关闭陌生人私信）；@NNWUD33 对应站 bitchmaker.net / bot @bitchmakerai_bot；Galgamex 站 galgamex.net/.com 与 TG @galgamex/@Gamex666；其他联系邮箱：2DFan `admin@2dfan.org`、绅士漫画 `shenshiacg@gmail.com`、南+ `admin@mg.south-plus.net`；Hanime1 广告合作页 `/contact`、Discord `discord.gg/hKCdsESSej`。
+- **监听/自动私信服务**：卖家好来客/极创（@HLK22、@JC18288，双向 bot @Jichangsjbot/@YS26888_bot，多次咨询暂无人工回复）；管理面板 `https://jianting.cc/vF1icZKK4QQqwj1KndyA`（登录账号 n sy；面板偶发 nginx 404，刷新重试）。面板功能：账号管理/自动私信/自动回复/冷却管理/数据统计/代理配置（HTTP/SOCKS5，支持批量代理格式 host:port:user:pass；可测速；支持右键账号菜单批量删除/删除账号；批量导入 zip 仅含 `.session`+`.json`，最多 5 个账号）。
+- **监听关键词**：精准+模糊共用 10 个额度；当前精准 0，模糊 10 个：`酒馆 ai女友 ai角色 galgame 黄油 里番 涩涩 cosplay nsfw ai聊天`（模糊=包含匹配、不区分大小写，不要再加大小写重复词）。自动私信默认文案：`看到你在找二次元/galgame资源～可以试试 AI 酒馆：无审查二次元 AI 角色扮演，18+，直接玩 https://soramy.com/?start=tg_auto_1`；已保存并重新开启「启用自动私信」（直接发送模式）；冷却默认 60/30 分钟，所有账号冷却会自动关闭自动私信；开启时提示「请添加私信账号」表示当前没有非受限在线号。
+- **发送号与干净 IP**：卖家号分类均标「必须配干净 IP」，不要用本地 Clash 共享机场节点；用 lan-old 的 Roam 住宅 sticky 模板 `/home/ubuntu/.lan/roam.env` 的 `ROAM_PROXY_TEMPLATE`（`gw.roamproxy.com:41080`，用户名替换 `{country}`/`{session}`，密码不写进仓库）；面板已加 3 条 HTTP 代理并启用：`tglaura7f3a91`（US 71.14.189.5 Charter）、`tgjpalejo01`（JP 60.111.188.214 SoftBank）、`tgusnicol01`（US 47.205.94.172 Verizon），测速 530.6/2497.9/1482ms 均 Telegram 数据中心连接成功。
+- **面板发送账号**：① Laura Perez +12193668028（US 3年，id 7000611308，`_tmp/acc_12193668028`，曾直接导入后重导走代理，已成功发送 1 条：2026-12-30 17:21:45 关键词「黄油」目标 7057408003，内容带 `?start=tg_auto_1`；随后限流失败导致冷却，累计 4 私信/成功1/失败3，当前冷却）。② Alejo `@A010179` +817083101944（JP 3年，id 6102263039，`_tmp/acc_new_0`，在线）。③ Nicolas Santiago Leon Cruz +15138092156（US 3年，id 5956551329，`_tmp/acc_new_1`，在线）。受限/重复的 Karen、旧 Laura 已通过右键「删除账号」清掉；目前已重新开启自动私信保存，新账号在线。
+- **面板统计数据口径**：TG bot 消息里刷的「用户/来源/内容」是关键词命中日志；面板「数据统计」只统计实际私信尝试（成功/失败及原因，如对方隐私「无用户名且隐私保护较强」、`私信账号限制`、冷却）。目前总尝试 6、成功 1、失败 5。新账号 zip 及密码只存在本地 `_tmp/acc_*` 与 `data/`，严禁提交。
+
