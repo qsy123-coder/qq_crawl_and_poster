@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>推特运营 · QQ频道发布台</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <div class="brand-text">
+      <h1>QQ频道发布台</h1>
+      <span>推特运营</span>
+    </div>
+  </div>
+  <nav class="topnav" aria-label="主导航">
+    <a class="nav-item" href="/">发布台</a>
+    <a class="nav-item" href="/expand">频道扩展</a>
+    <a class="nav-item" href="/merged">合并记录</a>
+    <a class="nav-item" href="/traffic">引流配置</a>
+    <a class="nav-item" href="/tg">TG搬运</a>
+    <a class="nav-item" href="/modupdate">MOD更新</a>
+    <a class="nav-item active" href="/x">推特</a>
+  </nav>
+  <div class="topbar-actions">
+    <span id="xHint" class="topbar-note">读取状态…</span>
+    <button class="btn ghost small" id="btnImport" title="扫描 _tmp/x_profile* 本地 Chrome 配置并录入">导入本地 Profile</button>
+    <button class="btn ghost small" id="btnRefresh">刷新</button>
+  </div>
+</header>
+
+<section class="tg-strip" id="xStrip">
+  <span class="badge" id="stripAccounts">账号 —</span>
+  <span class="badge" id="stripWarming">养号中 —</span>
+  <span class="badge" id="stripActive">正常 —</span>
+  <span class="badge" id="stripLimited">受限 —</span>
+  <span class="badge" id="stripDrafts">草稿 —</span>
+  <span class="badge" id="stripQueued">队列 —</span>
+  <span class="badge" id="stripToday">今日已发 —</span>
+  <span class="badge" id="stripIp">代理出口 —</span>
+  <span class="spacer"></span>
+  <span class="tg-strip-note" id="stripNote">养号期：先浏览互动，再发引流推文</span>
+</section>
+
+<main class="layout tg-layout">
+  <aside class="sidebar">
+    <div class="sidebar-head">
+      <div class="sidebar-title">
+        <h2>推特运营</h2>
+        <div class="content-actions">
+          <button class="btn primary small" id="btnNewTweet">新建推文</button>
+        </div>
+      </div>
+      <nav class="segmented" id="xTabs" aria-label="推特分区">
+        <button class="seg active" data-tab="accounts">账号 <b id="c-accounts">0</b></button>
+        <button class="seg" data-tab="queue">发推队列 <b id="c-queue">0</b></button>
+        <button class="seg" data-tab="history">发布历史 <b id="c-history">0</b></button>
+      </nav>
+      <div class="hint" id="xSideHint">管理账号、干净代理、养号与推文</div>
+    </div>
+    <div id="xList" class="list"></div>
+  </aside>
+
+  <div class="resizer" id="resizer" title="拖动调整宽度，双击复位"></div>
+
+  <section class="detail">
+    <div class="detail-inner">
+      <div class="detail-scroll" id="xRight"></div>
+    </div>
+  </section>
+</main>
+
+<div class="m-toast" id="toast"></div>
+<script src="/x.js"></script>
+</body>
+</html>

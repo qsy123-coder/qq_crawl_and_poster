@@ -1299,3 +1299,9 @@
 - **实测**：用 `每日更新-2026.12.26.zip`（20 张）向 `test1`（1139262251）、`test2`（1015722570）发送成功；群历史确认两群各有一条 217 发出、20 个图片节点的合并消息，随后 337 发 `@[all] 今日 MOD 更新`；`/modupdate` Playwright 截图无 JS 错误；全量单测通过。
 - **修复**：`_member_ok` 对 `get_group_member_info` 超时不再误判“不在群”（重试后若仍为超时则交给发送接口判定）。
 - **2026-12-29 修复**：/modupdate 点击失败「切换到管理员 2175075194 失败：便携 QQ 当前正在等待 1420286242 扫码登录」：`modupdate_core._switch_account` 遇到别的账号停在扫码页时先 `napcat.stop` 再切；新增 `napcat.begin_op/end_op/op_busy` 跨任务占用锁（MOD 群发全程持锁，合并排期 `_tick_one` 让路并顺延 30s，`merged_web._send_one` 被占用时直接返回提示），避免群发中途被排期切号打断；复测 test1/test2 均成功。
+
+### 11.10.68 新增 `/x` 推特运营页（2026-12-31）
+
+- **功能**：控制台新增「推特」页面（顶栏末尾第七项）：自动导入 `_tmp/x_profile*` 本地 Chrome profile（已录入 @syq1081871、@JeanLoganYig）；账号资料/状态/养号阶段与代理配置；一键检测代理出口 IP + x.com 连通性并写回；确认/启动本地 SSH SOCKS 代理隧道并打开独立 Chrome 登录/发帖窗口；养号阶段计划（1 纯浏览→2 轻度互动→3 完善资料→4 试发内容）与每日动作日志；推文草稿/队列/发布历史（280 字校验、复制文案、打开发帖窗口、标记已发布/失败、回填推文链接）。
+- **实现**：`qq_feed/x_store.py`（`x_accounts/x_warmup_logs/x_tweets` 表）、`x_core.py`（本地 profile 导入、curl 代理检测、SSH 隧道与 Chrome 启动、养号与推文账本）、`x_web.py`（`/api/x/*`）、`static/x.html` + `x.js` + `style.css` 的 `.x-*` 类（登记 `docs/ui-design-system.md` 第 14 节）；`web.py` 挂载 `/x`；`config.yaml` 新增 `x:` 段；单测 `tests/test_x_page.py` 6 项。
+- **验证**：/x 页面 Playwright 无 JS 错误；真实检测 @JeanLoganYig 代理出口 43.135.10.175 HK / x.com 200，@syq1081871 出口 43.207.82.107 JP / x.com 200；UI 新建草稿→标记已发布→删除端到端通过；全量单测通过。

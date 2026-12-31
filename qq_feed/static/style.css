@@ -2401,3 +2401,97 @@ select.input { cursor: pointer; }
 .mu-res.ok { background: var(--ok-bg); color: var(--ok); }
 .mu-res.bad { background: var(--danger-bg); color: var(--danger-ink); }
 .mu-res .hint { color: inherit; opacity: .7; }
+
+/* ===== 推特运营（/x） ===== */
+.x-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px;
+  border-radius: 18px;
+  cursor: pointer;
+  transition: background .2s ease-out;
+}
+.x-row:hover { background: var(--linen); }
+.x-row.active { background: var(--sage-15); }
+.x-ava {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--sage-25);
+  color: var(--bark);
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 500;
+}
+.x-row-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.x-row-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+  color: var(--bark);
+}
+.x-row-sub { font-size: 12px; color: var(--bark-55); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.x-row-meta { font-size: 11.5px; color: var(--bark-40); }
+.x-tweet-card {
+  padding: 10px 12px;
+  margin-bottom: 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 18px;
+  background: var(--cream);
+  cursor: pointer;
+  transition: background .2s ease-out, border-color .2s ease-out;
+}
+.x-tweet-card:hover { background: var(--linen); }
+.x-tweet-card.active { background: var(--sage-15); border-color: var(--line); }
+.x-tweet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.x-tweet-preview {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--bark);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+.x-empty {
+  padding: 18px 10px;
+  color: var(--bark-55);
+  font-size: 13px;
+}
+.x-empty.right { padding: 28px 6px; }
+.x-check {
+  padding: 10px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: 16px;
+  background: var(--linen);
+  font-size: 12.5px;
+  color: var(--bark-70);
+  line-height: 1.6;
+  margin-bottom: 10px;
+}
+.x-check.x-check-ok { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.x-check.x-check-bad { background: var(--danger-bg); color: var(--danger-ink); border-color: var(--danger-border); }
+.x-actions-row { flex-wrap: wrap; }
+.x-stage-box {
+  padding: 12px 16px;
+  margin-bottom: 10px;
+  border-radius: 18px;
+  background: var(--lake-12);
+  border: 1px solid var(--line-soft);
+}
+.x-stage-box b { display: block; font-size: 14px; color: var(--bark); margin-bottom: 2px; }
+.x-stage-box p { margin: 0; }

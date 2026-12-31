@@ -38,6 +38,7 @@ from .publisher import (LoginRequired, PublishError, RiskBlocked, detect_challen
 from .store import Store, now_str
 from . import merged_web
 from . import modupdate_web
+from . import x_web
 from . import expand as expandmod
 from . import expand_web
 from tg_feed import web as tgweb
@@ -1946,8 +1947,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._static("tg.html")
         if path in ("/modupdate", "/modupdate.html"):
             return self._static("modupdate.html")
+        if path in ("/x", "/x.html"):
+            return self._static("x.html")
         if path in ("/app.js", "/style.css", "/merged.js", "/traffic.js", "/expand.js", "/tg.js",
-                    "/modupdate.js"):
+                    "/modupdate.js", "/x.js"):
             return self._static(path.lstrip("/"))
         if merged_web.route_get(self, self.app, path, qs):
             return
@@ -1956,6 +1959,8 @@ class Handler(BaseHTTPRequestHandler):
         if tgweb.route_get(self, self.app, path, qs):
             return
         if modupdate_web.route_get(self, self.app, path, qs):
+            return
+        if x_web.route_get(self, self.app, path, qs):
             return
         if path == "/favicon.ico":
             return self._send(204, b"", "text/plain")
@@ -2033,6 +2038,8 @@ class Handler(BaseHTTPRequestHandler):
         if tgweb.route_post(self, self.app, path, body):
             return
         if modupdate_web.route_post(self, self.app, path, body):
+            return
+        if x_web.route_post(self, self.app, path, body):
             return
         if path == "/api/crawl":
             started = self.app.crawl_async()

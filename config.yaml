@@ -252,3 +252,12 @@ mod_update:
   media_dir: "data/media/modupdate"
   test_groups: ["test1", "test2"]
   require_packet: true
+
+# 推特（X）运营页（/x）：本地 profile 自动导入、代理检测、养号与推文队列
+x:
+  chrome_path: 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+  ssh_host: 'lan-old'
+  profile_base: '_tmp'
+  home_url: 'https://x.com/home'
+  compose_url: 'https://x.com/compose/post'
+  default_proxy: 'socks5://127.0.0.1:10808'

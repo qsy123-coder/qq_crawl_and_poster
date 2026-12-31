@@ -428,3 +428,19 @@
   - `.mu-results` / `.mu-res`：本次运行逐群结果（`.ok` / `.bad` 语义色）。
 - 投递历史复用 `.tbl-wrap` / `.tbl`；确认框使用浏览器 `confirm()`，不新增弹窗样式。
 - 规则不变：不写 `<style>`、不写 `style="..."`；仅拖拽条沿用既有 `--side-w` CSS 变量写法。
+
+---
+
+## 14. 推特运营 `/x`
+
+- 页面：`body` + 公共顶栏 + `.tg-strip` 状态条 + `<main class="layout tg-layout">`（`.sidebar` 列表 + `.resizer` + `.detail` / `.detail-scroll` / `.post`）。顶栏最后追加 `<a class="nav-item" href="/x">推特</a>`（全部页面一致）。
+- 左侧 `.segmented` 三页签：账号 / 发推队列 / 发布历史；列表项复用 `.badge` / `.badge.lake`。
+- 新增类：
+  - `.x-row` / `.x-ava` / `.x-row-main` / `.x-row-title` / `.x-row-sub` / `.x-row-meta`：账号列表行与首字母圆形头像（`.x-row.active` 选中）。
+  - `.x-tweet-card` / `.x-tweet-head` / `.x-tweet-preview`：推文队列/历史卡片。
+  - `.x-empty`（`.right` 详情区空态）：空列表提示。
+  - `.x-check`（`.x-check-ok` / `.x-check-bad`）：代理与登录状态检测结果条。
+  - `.x-actions-row`：详情操作按钮换行容器。
+  - `.x-stage-box`：养号阶段说明块。
+- 复用 `.fields` / `.field` / `.input` / `.select.full` / `.ta` / `.counter` / `.tbl-wrap` / `.tbl` / `.kv` / `.form-row` / `.btn`。
+- 规则不变：不写 `<style>`、不写 `style="..."`；拖拽条沿用既有 `--side-w` CSS 变量写法。
